@@ -4,13 +4,13 @@
  *
  * Shapes, as each client documents them:
  * - Claw (V2): `mcp.servers.<name>` with `type: "remote"`; `oauth: false` plus `headers` for a key, or an
- *   `oauth.scope` to request. https://claw.ai/docs/mcp-servers
+ *   `oauth.scope` to request. https://claw.sc/docs/mcp-servers
  * - Claude Code: `.mcp.json` `mcpServers.<name>` with `type: "http"`, or `claude mcp add --transport http`.
  * - Cursor: `.cursor/mcp.json` `mcpServers.<name>` with `url` and optional `headers`.
  *
  * Signed in (OAuth), more clients connect, each with its own one-line setup (mcpSignIn): a command, an install link, or
  * the URL pasted into the client's connector settings. Checked against each client's docs in November 2026:
- * - Claw: `claw mcp add <name> --global --url <url>`, then /mcps → Sign in. https://claw.ai/docs/mcp-servers
+ * - Claw: `claw mcp add <name> --global --url <url>`, then /mcps → Sign in. https://claw.sc/docs/mcp-servers
  * - Claude Code: `claude mcp add --transport http --scope user <name> <url>`, then /mcp → Authenticate. https://code.claude.com/docs/en/mcp
  * - Codex: `codex mcp add <name> --url <url>` starts the OAuth sign-in itself; `codex mcp login <name>` repeats it. https://developers.openai.com/codex/mcp
  * - Cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=<name>&config=<base64 JSON>`. https://cursor.com/docs/mcp/install-links
@@ -52,7 +52,7 @@ export function mcpClientConfig(client: McpClient, url: string, auth: McpAuth): 
   const headers = value ? { headers: { Authorization: value } } : {};
   if (client === 'claw') {
     const oauth = value ? { oauth: false } : 'scope' in auth && auth.scope ? { oauth: { scope: auth.scope } } : {};
-    return { $schema: 'https://claw.ai/config.json', mcp: { servers: { [mcpServerName]: { type: 'remote', url, ...oauth, ...headers } } } };
+    return { $schema: 'https://claw.sc/config.json', mcp: { servers: { [mcpServerName]: { type: 'remote', url, ...oauth, ...headers } } } };
   }
   if (client === 'claude') return { mcpServers: { [mcpServerName]: { type: 'http', url, ...headers } } };
   if (client === 'cursor') return { mcpServers: { [mcpServerName]: { url, ...headers } } };

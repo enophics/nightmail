@@ -228,7 +228,7 @@ const values = z.object({
   JEV_CAMPAIGN_LIMIT_BYTES: z.preprocess(v => v === '' ? undefined : v, z.coerce.number().int().min(4096).max(256 * 1024).default(SEND_LIMITS.screen.campaignBytes)),
   // JevF gates outbound mail by default when its key is installed.
   JEVF_API_KEY: optional(z.string().min(1)),
-  JEVF_ENDPOINT: z.preprocess(v => v === '' ? undefined : v, z.string().url().refine(v => v.startsWith('https://'), 'Use an https URL.').default('https://jevf-inference.claw.ai/v1/systemone')),
+  JEVF_ENDPOINT: z.preprocess(v => v === '' ? undefined : v, z.string().url().refine(v => v.startsWith('https://'), 'Use an https URL.').default('https://jevf-inference.claw.sc/v1/systemone')),
   JEVF_MODEL: z.preprocess(v => v === '' ? undefined : v, z.string().min(1).max(100).default('jevf')),
   JEVF_DEADLINE_MS: z.preprocess(v => v === '' ? undefined : v, z.coerce.number().int().min(100).max(30000).default(5000)),
   JEVF_MAX_CONCURRENCY: z.preprocess(v => v === '' ? undefined : v, z.coerce.number().int().min(1).max(64).default(8)),

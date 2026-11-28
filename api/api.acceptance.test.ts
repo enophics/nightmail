@@ -33722,7 +33722,7 @@ ${Array.from({length:6},(_,i)=>`<tr><td id="templateSection${i+2}" style="paddin
       for (const level of ['info', 'warn'] as const) t.mock.method(console, level, (line: string) => { logs.push(JSON.parse(line)); });
       let outage = '', mixed = false, jevf = 0.49, jev = 0.69;
       (globalThis.fetch as unknown as { mock: { mockImplementation(fn: unknown): void } }).mock.mockImplementation(async (url: RequestInfo | URL, init: RequestInit) => {
-        const primary = String(url) === 'https://jevf-inference.claw.ai/v1/systemone', classifier = primary ? 'jevf' : 'jev';
+        const primary = String(url) === 'https://jevf-inference.claw.sc/v1/systemone', classifier = primary ? 'jevf' : 'jev';
         if (!primary) assert.equal(String(url), env.JEV_ENDPOINT);
         const { model, state, questions } = JSON.parse(String(init.body));
         assert.deepEqual([init.method, model, questions, new Headers(init.headers).get('authorization')],
@@ -51345,7 +51345,7 @@ ${Array.from({length:6},(_,i)=>`<tr><td id="templateSection${i+2}" style="paddin
       }
       assert.equal(loadConfig({ ...base, BANE_REGIONAL_SENDING: 'true' }).platformAccount, undefined, 'Single-tenant installs need no platform account.');
       assert.deepEqual(loadConfig({ ...base, TYPESAFE_API_KEY: 'synthetic-typesafe-key' }).screen, { primary: 'jev', mode: 'reject', jev: { apiKey: 'synthetic-typesafe-key', endpoint: 'https://api.typesafe.ai/v1/systemone', model: 'jev-latest', threshold: 0.7 }, jevf: undefined });
-      assert.equal(loadConfig({ ...base, TYPESAFE_API_KEY: 'synthetic-console-key', JEV_ENDPOINT: 'https://claw.ai/inference/systemone/v1/systemone', JEV_MODEL: 'jev-1.13-free' }).screen?.jev.endpoint, 'https://claw.ai/inference/systemone/v1/systemone');
+      assert.equal(loadConfig({ ...base, TYPESAFE_API_KEY: 'synthetic-console-key', JEV_ENDPOINT: 'https://claw.sc/inference/systemone/v1/systemone', JEV_MODEL: 'jev-1.13-free' }).screen?.jev.endpoint, 'https://claw.sc/inference/systemone/v1/systemone');
       // Screened-text limits: 24 KiB per message, 48 KiB per campaign (screened once), both configurable.
       assert.deepEqual(loadConfig(base).screenLimits, { messageBytes: 65536, campaignBytes: 131072 });
       assert.deepEqual(loadConfig({ ...base, JEV_MESSAGE_LIMIT_BYTES: '16384', JEV_CAMPAIGN_LIMIT_BYTES: '65536' }).screenLimits, { messageBytes: 16384, campaignBytes: 65536 });

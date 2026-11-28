@@ -233,7 +233,7 @@ export default {
 
 const baseEnv = (overrides: Record<string, unknown> = {}) => ({
   STAGE: text('dev'), PUBLIC_URL: text(SUPPORT), DASHBOARD_ORIGINS: text(`${ORIGIN},http://localhost:5173`), NIGHTMAIL_ORIGIN: text(ORIGIN),
-  SUPPORT_ADDRESS: text('support@dev.bane.mx'), SUPPORT_ADDRESS_ID: text('adr_support'), TICKET_TO: text('ryan@enophic.com'), GATEWAY_URL: text('https://claw.ai/inference/anthropic/v1'),
+  SUPPORT_ADDRESS: text('support@dev.bane.mx'), SUPPORT_ADDRESS_ID: text('adr_support'), TICKET_TO: text('ryan@enophic.com'), GATEWAY_URL: text('https://claw.sc/inference/anthropic/v1'),
   CONSOLE_GATEWAY_KEY: text(GATEWAY_KEY), SUPPORT_ROOT_SECRET: text(ROOT), BANE_INBOUND_WEBHOOK_SECRET: text(WEBHOOK_SECRET), BANE_SUPPORT_INBOX_KEY: text(`bane_mbx_${'7'.repeat(64)}`),
   CONVERSATION: { type: 'durable-object' as const, worker: 'support', exportName: 'SupportConversation' },
   INTAKE: { type: 'durable-object' as const, worker: 'support', exportName: 'SupportIntake' },
@@ -462,7 +462,7 @@ describe('support Worker', () => {
     assert.equal(firstRequest.headers['x-api-key'], undefined);
     assert.equal(firstRequest.body.model, 'claude-opus-5-5');
     assert.deepEqual(firstRequest.body.output_config, { effort: 'medium' });
-    assert.ok(firstRequest.url.startsWith('https://claw.ai/inference/anthropic/v1/messages'));
+    assert.ok(firstRequest.url.startsWith('https://claw.sc/inference/anthropic/v1/messages'));
     const tools = firstRequest.body.tools.map((t: any) => t.name).sort();
     assert.ok(tools.includes('bounce_reasons') && tools.includes('file_ticket') && !tools.some((n: string) => ['bash', 'read', 'edit', 'write', 'skill', 'task', 'webfetch', 'execute'].includes(n)), tools.join());
     assert.ok(MANAGER.every(n => tools.includes(n)) && !tools.includes('reply'), `An owner's chat: the owner/admin tools, no reply. ${tools.join()}`);

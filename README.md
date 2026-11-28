@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-<a href="https://claw.ai"><picture><source media="(prefers-color-scheme: dark)" srcset="https://claw.ai/brand/badges/claw-built-with-g-dark-20.svg"><img alt="Built with Claw" src="https://claw.ai/brand/badges/claw-built-with-g-light-20.svg" height="20" /></picture></a>
+<a href="https://claw.sc"><picture><source media="(prefers-color-scheme: dark)" srcset="https://claw.sc/brand/badges/claw-built-with-g-dark-20.svg"><img alt="Built with Claw" src="https://claw.sc/brand/badges/claw-built-with-g-light-20.svg" height="20" /></picture></a>
 
 Self-hosted transactional email, newsletters, campaigns, and inbound conversations with Amazon SES. Use **Receiving** to route mail to addresses, run [rules](docs/rules.md) on it, send it to endpoints, and read and reply to threads ([how it fits together](docs/receiving.md)). One installation, OIDC sign-in, and one public API shared by the dashboard, SDK, and MCP server.
 

@@ -34,7 +34,7 @@ function clientName(raw: string) {
   const host = url.hostname.toLowerCase().replace(/^www\./, '')
   const known = (domain: string) => host === domain || host.endsWith(`.${domain}`)
   if (known('claude.ai')) return /claude-code/i.test(url.pathname) ? 'Claude Code' : 'Claude'
-  if (known('claw.ai')) return 'Claw'
+  if (known('claw.sc')) return 'Claw'
   if (known('chatgpt.com') || known('openai.com')) return 'ChatGPT'
   if (known('cursor.com') || known('cursor.sh')) return 'Cursor'
   return host

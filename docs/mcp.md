@@ -30,7 +30,7 @@ In Claw, run `claw2 mcp add nightmail --global --url https://YOUR_NIGHTMAIL_DOMA
 Pass a workspace API key (`nm_…`) or an agent token (`nm_agent_…`) as the bearer token. The connection then acts only in that credential's workspace, with only its permissions and sender domains:
 
 ```json
-{"$schema":"https://claw.ai/config.json","mcp":{"servers":{"nightmail":{"type":"remote","url":"https://nightmail.dev/mcp","oauth":false,"headers":{"Authorization":"Bearer {env:NIGHTMAIL_API_KEY}"}}}}}
+{"$schema":"https://claw.sc/config.json","mcp":{"servers":{"nightmail":{"type":"remote","url":"https://nightmail.dev/mcp","oauth":false,"headers":{"Authorization":"Bearer {env:NIGHTMAIL_API_KEY}"}}}}}
 ```
 
 In the dashboard, **API keys → Create key** shows this setup for Claw, Claude Code and Cursor right after the key is made. Every tool call is an API request made with that credential: Nightmail checks the key on each call (revoked, expired, its minute budget, an agent token's approval), and the API answers exactly as it would over HTTP. The listing offers what the API allows the credential. A temporary agent token never administers keys, webhooks, rules or routes, and only a signed-in approval mints agent tokens. Tools take no `workspace` argument: naming the key's own workspace is accepted, and any other is refused with `403 WORKSPACE_ACCESS_DENIED`. A key is the right choice for a headless agent or a remote machine where a browser sign-in is awkward. Keep it out of committed configs: reference an environment variable, as above.
@@ -69,7 +69,7 @@ One signed-in MCP connection is one Enophic account: the account you choose at E
 
 ```json
 {
-  "$schema": "https://claw.ai/config.json",
+  "$schema": "https://claw.sc/config.json",
   "mcp": {
     "servers": {
       "nightmail-personal": { "type": "remote", "url": "https://nightmail.dev/mcp" },

@@ -64,7 +64,7 @@
     // address the mail came in on.
     "INTAKE_ADDRESSES": "abuse@nightmail.dev,privacy@nightmail.dev,legal@nightmail.dev,abuse@bane.mx,privacy@bane.mx,legal@bane.mx",
     // Console's inference gateway (Anthropic Messages API). The key is the CONSOLE_GATEWAY_KEY secret.
-    "GATEWAY_URL": "https://claw.ai/inference/anthropic/v1"
+    "GATEWAY_URL": "https://claw.sc/inference/anthropic/v1"
   },
   // Secrets, set with `wrangler secret put <NAME> --config wrangler.prod.jsonc` (never through CI):
   // CONSOLE_GATEWAY_KEY, SUPPORT_ROOT_SECRET, BANE_INBOUND_WEBHOOK_SECRET, BANE_SUPPORT_INBOX_KEY,

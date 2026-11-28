@@ -45,7 +45,7 @@ export interface Env {
   INTAKE_ADDRESSES: string;
   /** Where tickets are emailed. */
   TICKET_TO: string;
-  /** Console's inference gateway, Anthropic Messages API base (https://claw.ai/inference/anthropic/v1). The model is pinned in code (agent/claw.ts). */
+  /** Console's inference gateway, Anthropic Messages API base (https://claw.sc/inference/anthropic/v1). The model is pinned in code (agent/claw.ts). */
   GATEWAY_URL: string;
 
   // Secrets (wrangler secret put). The Worker fails closed with a clear error when one is missing.
