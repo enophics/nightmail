@@ -1,0 +1,728 @@
+name: Deploy
+run-name: Deploy ${{ github.ref_name }} ${{ github.sha }}
+
+# One workflow per stage. The branch picks the stage (dev or production), and
+# the stage picks the environment, the AWS role, the Pulumi stack and the
+# Worker config. Infra is applied first, then the Worker migrates and deploys,
+# then Pulumi may rotate live runtime credentials, then health and live dev E2E.
+# No credential still needed by the serving version is retired before cutover.
+#
+# A dev deploy starts on the push itself. Production deploys only a pushed
+# commit with passing dev merge-group (or direct dev push) CI and a passing
+# live dev E2E for that SHA (dev-proof.sh), and needs no
+# reviewer: the proof, the production branch's ruleset and its fast-forward
+# history gate it (docs/ci.md).
+on:
+  push:
+    branches: [dev, production]
+  workflow_dispatch:
+    # Dev operations only; production deploys the commit pushed to its branch.
+    inputs:
+      init:
+        description: Create the Pulumi stack with its KMS secrets provider if it does not exist
+        type: boolean
+        default: false
+      preview:
+        description: Preview the Pulumi stack only; do not apply it or deploy the Worker
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  # A rejected dispatch must not evict a pending production push from its lock.
+  group: deploy-${{ github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/dev' && github.run_id || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # Queue CI is already complete when dev is pushed. Direct pushes may still be testing.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      stage: ${{ steps.stage.outputs.stage }}
+      sha: ${{ github.sha }}
+      attempt: ${{ steps.stage.outputs.attempt }}
+      pulumi: ${{ steps.paths.outputs.pulumi }}
+      tenant_status: ${{ steps.paths.outputs.tenant_status }}
+    steps:
+      - id: stage
+        name: Pick the stage from the branch
+        run: |
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/production|push:refs/heads/dev|workflow_dispatch:refs/heads/dev) ;;
+            *) echo "::error::Cannot deploy $GITHUB_REF via $GITHUB_EVENT_NAME. Push production to release."; exit 1 ;;
+          esac
+          echo "stage=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      # github.actor pushed or dispatched; a rerun keeps it and makes the
+      # rerunner github.triggering_actor, so both are checked. The merge queue
+      # pushes dev as github-merge-queue[bot] on behalf of whoever added the
+      # pull request to it (its merged_by; only users allowed to push dev can),
+      # so for that pusher the pull request merged at exactly this commit must
+      # have been merged by an authorized actor.
+      - name: Require an authorized actor
+        env:
+          EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.triggering_actor }}
+          PUSHER: ${{ github.actor }}
+          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          allowed='^(thdxr|R44VC0RP)$'
+          enqueued_by() {
+            [[ $SHA =~ ^[0-9a-f]{40}$ ]] || return 0
+            # GitHub links the queue's merge commit to its pull request a few
+            # seconds after the push that starts this job (#151's own deploy
+            # found none 4 s in), so retry an empty lookup for up to 2 minutes.
+            local pr='' deadline=$((SECONDS + 120))
+            while ((SECONDS < deadline)); do
+              pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" | jq -r --arg sha "$SHA" --arg repo "$GITHUB_REPOSITORY" '[.[] | select(.merged_at and .base.ref == "dev" and .base.repo.full_name == $repo and .merge_commit_sha == $sha) | .number][0] // empty')
+              [[ $pr =~ ^[0-9]+$ ]] && break
+              sleep 2
+            done
+            [[ $pr =~ ^[0-9]+$ ]] || return 0
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq '.merged_by.login // empty'
+          }
+          require() {
+            [[ $2 =~ $allowed ]] && return 0
+            if [[ $EVENT == push && $GITHUB_REF == refs/heads/dev && $2 == 'github-merge-queue[bot]' ]]; then
+              by=$(enqueued_by)
+              if [[ $by =~ $allowed ]]; then echo "The merge queue pushed $SHA for $by."; return 0; fi
+              echo "::error::Only thdxr and R44VC0RP may deploy (the merge queue pushed $SHA for ${by:-an unknown pull request})."
+              exit 1
+            fi
+            echo "::error::Only thdxr and R44VC0RP may deploy ($1: $2)."
+            exit 1
+          }
+          require actor "$ACTOR"
+          if [[ $PUSHER != "$ACTOR" ]]; then require 'original actor' "$PUSHER"; fi
+
+      # Reuse this live check in each privileged job, including on failed-job reruns.
+      - &stage-tip
+        name: Require the triggering commit to still be the stage branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          if [[ $GITHUB_REF_NAME == production && $GITHUB_JOB != authorize && ${AUTHORIZED_ATTEMPT:-} != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo '::error::Re-run all jobs to recheck the deployed SHA under the stage lock.'; exit 1
+          fi
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          [[ $tip =~ ^[0-9a-f]{40}$ ]]
+          if [[ $tip != "$EXPECTED_SHA" ]]; then
+            echo "::error::Deployment stopped: $GITHUB_REF_NAME advanced from $EXPECTED_SHA to $tip."
+            exit 1
+          fi
+
+      # The ancestry and changed-path checks need the last successfully deployed commit.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the production commit
+        if: steps.stage.outputs.stage == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/dev || { echo "::error::$GITHUB_SHA is not reachable from dev"; exit 1; }
+          live=$(bash .github/scripts/deployed-sha.sh production)
+          git merge-base --is-ancestor "$live" "$GITHUB_SHA" || { echo "::error::$GITHUB_SHA would roll back production from $live"; exit 1; }
+          echo "DEPLOYED_BASE=$live" >> "$GITHUB_ENV"
+
+      # The dev deploy no longer waits for dev CI, so production checks both
+      # halves of dev's proof itself, waiting for a CI that is still running.
+      - name: Require a passing dev E2E and CI for this commit
+        if: steps.stage.outputs.stage == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/dev-proof.sh "$GITHUB_SHA"
+
+      - id: paths
+        name: Decide whether Pulumi has work
+        env:
+          EVENT: ${{ github.event_name }}
+          STAGE: ${{ steps.stage.outputs.stage }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $EVENT == workflow_dispatch ]]; then
+            echo 'pulumi=true' >> "$GITHUB_OUTPUT"
+            echo 'tenant_status=true' >> "$GITHUB_OUTPUT"
+            echo 'Dispatch always runs Pulumi.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            bash .github/scripts/pulumi-has-work.sh "$STAGE" "$GITHUB_SHA"
+          fi
+
+  pulumi:
+    name: Pulumi ${{ needs.authorize.outputs.stage }}
+    needs: authorize
+    if: needs.authorize.outputs.pulumi == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    environment: ${{ github.ref_name }}
+    outputs:
+      runtime_credentials: ${{ steps.guard.outputs.skip == 'false' && !inputs.preview }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STAGE: ${{ needs.authorize.outputs.stage }}
+      AUTHORIZED_ATTEMPT: ${{ needs.authorize.outputs.attempt }}
+      # dev.nightmail.dev (and dev.bane.mx) and everything behind them live in enophic-dev; production stays
+      # in enophic-production. Both the token issuer and every API call use this.
+      CF_ACCOUNT_ID: ${{ needs.authorize.outputs.stage == 'dev' && 'd8e944f537ceef3f06a5bd3aec1d7a53' || '15d29c8639fd3733b1b5486a2acfd968' }}
+      CF_R2_ENDPOINT: &pulumi-r2-endpoint ${{ needs.authorize.outputs.stage == 'dev' && 'd8e944f537ceef3f06a5bd3aec1d7a53' || '15d29c8639fd3733b1b5486a2acfd968' }}.r2.cloudflarestorage.com
+      RUNTIME_CREDENTIAL_TARGETS: &runtime-credential-targets |
+        urn:pulumi:*::bane::cloudflare:index/workersSecret:WorkersSecret::*
+        urn:pulumi:*::bane::aws:iam/accessKey:AccessKey::*
+      STATE_BUCKET: &pulumi-state-bucket ${{ needs.authorize.outputs.stage == 'dev' && 'nightmail-dev-pulumi' || 'bane-production-pulumi' }}
+    steps:
+      - &unfrozen
+        name: Require production deploys to be unfrozen
+        if: needs.authorize.outputs.stage == 'production'
+        env:
+          PROD_DEPLOY_ENABLED: ${{ vars.PROD_DEPLOY_ENABLED }}
+        run: |
+          # Environment variables are available inside an environment job, not
+          # in its job-level if. A shell equality check is case-sensitive;
+          # Actions' == isn't.
+          if [ "$PROD_DEPLOY_ENABLED" != 'true' ]; then
+            echo 'Production deploys are frozen. Set PROD_DEPLOY_ENABLED=true to release.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - *stage-tip
+
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+
+      - name: Check for a Pulumi program
+        id: guard
+        run: |
+          if [ -f infra/pulumi/Pulumi.yaml ] && [ -f "infra/pulumi/Pulumi.${STAGE}.yaml" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::infra/pulumi/Pulumi.yaml or infra/pulumi/Pulumi.${STAGE}.yaml is missing; skipping deploy"
+          fi
+
+      - name: Authenticate with AWS
+        if: steps.guard.outputs.skip != 'true'
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::604439173067:role/github/nightmail-${{ env.STAGE }}
+          aws-region: us-east-1
+
+      - name: Mint a short-lived Cloudflare token
+        id: cloudflare
+        if: steps.guard.outputs.skip != 'true'
+        uses: ./.github/actions/cloudflare-token
+        with:
+          account-id: ${{ env.CF_ACCOUNT_ID }}
+
+      - name: Configure R2 credentials
+        if: steps.guard.outputs.skip != 'true'
+        env: &pulumi-r2-creds
+          R2_ACCESS_KEY_ID: ${{ steps.cloudflare.outputs.id }}
+          R2_SECRET_ACCESS_KEY: ${{ steps.cloudflare.outputs.secret }}
+        run: &configure-pulumi-r2 |
+          set -euo pipefail
+          set +x
+
+          mkdir -p "$HOME/.aws"
+          {
+            printf '\n[r2]\n'
+            printf 'aws_access_key_id = %s\n' "$R2_ACCESS_KEY_ID"
+            printf 'aws_secret_access_key = %s\n' "$R2_SECRET_ACCESS_KEY"
+          } >> "$HOME/.aws/credentials"
+          {
+            printf '\n[profile r2]\n'
+            printf 'region = auto\n'
+          } >> "$HOME/.aws/config"
+
+      - name: Install Pulumi
+        if: steps.guard.outputs.skip != 'true'
+        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
+        with:
+          pulumi-version: 3.274.1
+
+      # Provider binaries only. Never cache stack state, plans, credentials or the Pulumi home itself.
+      - name: Cache locked Pulumi providers and Bun downloads
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.pulumi/plugins
+            ~/.bun/install/cache
+          key: pulumi-3.274.1-bun-1.3.14-${{ github.ref_name }}-${{ runner.arch }}-${{ hashFiles('infra/pulumi/bun.lock') }}
+
+      - name: Init stack
+        if: steps.guard.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && inputs.init
+        working-directory: infra/pulumi
+        env:
+          PULUMI_BACKEND_URL: s3://${{ env.STATE_BUCKET }}?endpoint=${{ env.CF_R2_ENDPOINT }}&region=auto&s3ForcePathStyle=true&awssdk=v2&profile=r2
+        run: |
+          set -euo pipefail
+          if pulumi stack select "$STAGE" >/dev/null 2>&1; then
+            echo "stack $STAGE already exists"
+          else
+            pulumi stack init "$STAGE" --secrets-provider "awskms://alias/pulumi/nightmail-${STAGE}?region=us-east-1"
+          fi
+
+      - name: Setup Bun
+        if: steps.guard.outputs.skip != 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+
+      - name: Install dependencies
+        if: steps.guard.outputs.skip != 'true'
+        working-directory: infra/pulumi
+        run: bun install --frozen-lockfile
+
+      - name: Verify the operator-activated Ohio receiving set
+        if: steps.guard.outputs.skip != 'true' && !inputs.preview
+        run: |
+          case "$STAGE" in production) account=009882681002;; dev) account=905840579680;; *) exit 1;; esac
+          role=$(yq -er '.config."bane:deployRoleArn"' "infra/pulumi/Pulumi.$STAGE.yaml")
+          [[ $role == "arn:aws:iam::$account:role/"* ]]
+          aws configure set profile.receiving-bootstrap.role_arn "$role"
+          aws configure set profile.receiving-bootstrap.credential_source Environment
+          # --profile (rather than AWS_PROFILE) suppresses ambient credentials as final credentials.
+          bash .github/scripts/receiving-rule-set.sh "$account" receiving-bootstrap
+
+      - *stage-tip
+
+      - name: Deploy
+        if: steps.guard.outputs.skip != 'true'
+        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.cloudflare.outputs.token }}
+        with:
+          command: ${{ inputs.preview && 'preview' || 'up' }}
+          # Include everything in a preview. An apply leaves Worker secrets AND their IAM keys
+          # untouched until the new app is serving, including old keys removed by a rotation.
+          exclude: ${{ !inputs.preview && env.RUNTIME_CREDENTIAL_TARGETS || '' }}
+          exclude-dependents: ${{ !inputs.preview }}
+          stack-name: ${{ env.STAGE }}
+          work-dir: infra/pulumi
+          cloud-url: &pulumi-backend s3://${{ env.STATE_BUCKET }}?endpoint=${{ env.CF_R2_ENDPOINT }}&region=auto&s3ForcePathStyle=true&awssdk=v2&profile=r2
+          pulumi-version: 3.274.1
+          suppress-progress: true
+
+      - *stage-tip
+
+      - name: Verify operator-owned SES tenant status routing
+        if: steps.guard.outputs.skip != 'true' && needs.authorize.outputs.tenant_status == 'true'
+        run: bash .github/scripts/tenant-status-verify.sh
+
+  deploy:
+    name: Deploy ${{ needs.authorize.outputs.stage }} ${{ needs.authorize.outputs.sha }}
+    needs: [authorize, pulumi]
+    if: >-
+      always() && needs.authorize.result == 'success' &&
+      (needs.pulumi.result == 'success' || needs.pulumi.result == 'skipped') &&
+      inputs.preview != true
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    environment: ${{ github.ref_name }}
+    outputs:
+      e2e: ${{ steps.e2e.outcome }}
+    env:
+      STAGE: ${{ needs.authorize.outputs.stage }}
+      AUTHORIZED_ATTEMPT: ${{ needs.authorize.outputs.attempt }}
+      # Must match the stage's cloudflare account: the token is minted there and
+      # verified against this id before Wrangler sees it.
+      CF_ACCOUNT_ID: ${{ needs.authorize.outputs.stage == 'dev' && 'd8e944f537ceef3f06a5bd3aec1d7a53' || '15d29c8639fd3733b1b5486a2acfd968' }}
+      CF_R2_ENDPOINT: *pulumi-r2-endpoint
+      STATE_BUCKET: *pulumi-state-bucket
+      RUNTIME_CREDENTIAL_TARGETS: *runtime-credential-targets
+    steps:
+      - *unfrozen
+      - *stage-tip
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+
+      # VITE_PUBLIC_URL makes the link-preview image URLs in index.html absolute for the stage's own host.
+      # VITE_FACTORY_MEDIA is where the desktop homepage's render sets are published: the stage's R2 media bucket
+      # (infra/pulumi) on its media host. Until a set is published there (app/scripts/factory-media.mjs), the
+      # homepage shows its poster.
+      - uses: ./.github/actions/build-release
+        env:
+          VITE_PUBLIC_URL: ${{ needs.authorize.outputs.stage == 'dev' && 'https://dev.nightmail.dev' || 'https://nightmail.dev' }}
+          VITE_FACTORY_MEDIA: ${{ needs.authorize.outputs.stage == 'dev' && 'https://media.dev.nightmail.dev/factory/' || 'https://media.nightmail.dev/factory/' }}
+          VITE_HOME: tv
+
+      # The environment picks the stage. No variable or secret name carries a
+      # stage prefix: each stage reads the same keys from its own nightmail/<stage>/
+      # folder below. Sign-in policy is committed in wrangler.<stage>.jsonc.
+      - name: Configure the stage
+        run: |
+          case "$STAGE" in
+            dev) public_url=https://dev.nightmail.dev; wrangler_config=wrangler.dev.jsonc ;;
+            production) public_url=https://nightmail.dev; wrangler_config=wrangler.prod.jsonc ;;
+            *) echo "::error::unknown stage $STAGE"; exit 1 ;;
+          esac
+          {
+            echo "PUBLIC_URL=$public_url"
+            echo "WRANGLER_CONFIG=$wrangler_config"
+          } >> "$GITHUB_ENV"
+
+      # The deploy secrets live in AWS Secrets Manager as nightmail/<stage>/* and are
+      # read by the environment's own role (github/nightmail-<stage>). That role also
+      # mints the short-lived Cloudflare token; no Cloudflare credential is stored.
+      # Optional ones (MAILGW_API_TOKEN, OPERATOR_SLACK_WEBHOOK_URL, JEVF_API_KEY,
+      # NIGHTMAIL_POSTMASTER_CREDENTIALS, NIGHTMAIL_LIST_RISK, NIGHTMAIL_RAMP) are read by deploy-worker.sh instead: this action
+      # fails on a secret that does not exist.
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::604439173067:role/github/nightmail-${{ env.STAGE }}
+          role-session-name: nightmail-${{ env.STAGE }}-secrets-${{ github.run_id }}
+          aws-region: us-east-1
+
+      - name: Fetch the stage secrets
+        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        with:
+          secret-ids: |
+            DATABASE_URL,nightmail/${{ env.STAGE }}/DATABASE_URL
+            BANE_ROOT_SECRET,nightmail/${{ env.STAGE }}/BETTER_AUTH_SECRET
+            ACCOUNT_CLIENT_PRIVATE_KEY,nightmail/${{ env.STAGE }}/ACCOUNT_CLIENT_PRIVATE_KEY
+            TYPESAFE_API_KEY,nightmail/${{ env.STAGE }}/TYPESAFE_API_KEY
+            STRIPE_SECRET_KEY,nightmail/${{ env.STAGE }}/STRIPE_SECRET_KEY
+            STRIPE_WEBHOOK_SECRET,nightmail/${{ env.STAGE }}/STRIPE_WEBHOOK_SECRET
+          parse-json-secrets: false
+
+      - name: Verify tenant status routing when only the verifier changed
+        if: needs.authorize.outputs.tenant_status == 'true' && needs.pulumi.result == 'skipped'
+        run: bash .github/scripts/tenant-status-verify.sh
+
+      # Only dev runs a live E2E, so only dev has an E2E key to read.
+      - name: Fetch the dev E2E API key
+        if: needs.authorize.outputs.stage == 'dev'
+        uses: aws-actions/aws-secretsmanager-get-secrets@2297f9a879480a9e3af9b293ed15c70caf8e1c88 # v3.0.2
+        with:
+          secret-ids: |
+            E2E_API_KEY,nightmail/dev/E2E_API_KEY
+          parse-json-secrets: false
+
+      - *stage-tip
+
+      # Hyperdrive uses a runtime role, migrations use a different role. PlanetScale PG
+      # usernames include the same branch routing suffix for both. Never log either URL.
+      - name: Verify the stage migrator identity
+        working-directory: api
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import {createHash} from 'node:crypto';
+          const stage = process.env.STAGE;
+          if (!['dev','production'].includes(stage)) throw Error('Unknown migration stage');
+          const {branchRoutingHash,ownerRoutingHash} = JSON.parse(fs.readFileSync('../infra/stages.json'))[stage];
+          const u = new URL(process.env.DATABASE_URL);
+          const username=decodeURIComponent(u.username), [role,branch,...rest] = username.split('.');
+          const hash=v=>createHash('sha256').update(v).digest('hex');
+          if (!role || !branch || rest.length || hash(branch) !== branchRoutingHash || u.searchParams.get('sslmode') !== 'verify-full' ||
+              (stage==='production' && (hash(username)!==ownerRoutingHash || !u.hostname.endsWith('.psdb.cloud')))) {
+            throw Error('Migrator does not match the verified stage database');
+          }
+          JS
+
+      - run: bun run migrate
+        working-directory: api
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+          PUBLIC_URL: ${{ env.PUBLIC_URL }}
+          DEFAULT_SES_REGION: us-east-2
+          MULTI_TENANT: 'true'
+
+      # The live E2E's fixture workspace is exempt from the Hosted warm-up quota, so E2E volume can never hold its
+      # campaigns (Nov 12: three red deploys on hosted_daily_quota). Dev only, idempotent, audited in
+      # hosted_operator_audit; the script refuses any other stage or workspace (scripts/dev-e2e-fixture.ts).
+      - name: Apply the dev E2E fixture policy
+        if: needs.authorize.outputs.stage == 'dev'
+        working-directory: api
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+          PUBLIC_URL: ${{ env.PUBLIC_URL }}
+          NIGHTMAIL_E2E_DOMAIN_ID: ${{ vars.E2E_DOMAIN_ID }}
+        run: node --import tsx scripts/dev-e2e-fixture.ts
+
+      - *stage-tip
+
+      # Also syncs the mail gateway's key with the committed bane:mailGatewayEnabled in
+      # infra/pulumi/Pulumi.<stage>.yaml: enabled reads nightmail/<stage>/MAILGW_API_TOKEN with
+      # this job's role inside this step only (never $GITHUB_ENV), and disabled removes it.
+      # Only mint when the Worker is ready to deploy. Superseded builds and failed migrations consume no issuer slot.
+      - name: Mint a short-lived Cloudflare token
+        id: cloudflare
+        uses: ./.github/actions/cloudflare-token
+        with:
+          account-id: ${{ env.CF_ACCOUNT_ID }}
+
+      - *stage-tip
+
+      - name: Deploy the Worker
+        working-directory: api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.cloudflare.outputs.token }}
+          DEPLOY_SHA: ${{ needs.authorize.outputs.sha }}
+        run: bash ../.github/scripts/deploy-worker.sh "$WRANGLER_CONFIG"
+
+      # The pre-deploy Pulumi apply excluded these resources. Rotate only after deploy-worker.sh
+      # verifies this upload at 100%; a failed rebind fails this job before its health/E2E proof.
+      - name: Configure R2 credentials for the runtime-key handoff
+        if: needs.pulumi.outputs.runtime_credentials == 'true'
+        env: *pulumi-r2-creds
+        run: *configure-pulumi-r2
+
+      - name: Install runtime-key program
+        if: needs.pulumi.outputs.runtime_credentials == 'true'
+        working-directory: infra/pulumi
+        run: bun install --frozen-lockfile
+
+      - *stage-tip
+      - name: Apply runtime credentials to the deployed Worker
+        if: needs.pulumi.outputs.runtime_credentials == 'true'
+        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.cloudflare.outputs.token }}
+        with:
+          command: up
+          target: ${{ env.RUNTIME_CREDENTIAL_TARGETS }}
+          stack-name: ${{ env.STAGE }}
+          work-dir: infra/pulumi
+          cloud-url: *pulumi-backend
+          pulumi-version: 3.274.1
+          suppress-progress: true
+
+      # Best effort: stream the Worker's logs while the E2E runs, so a failure's report can quote the lines for its
+      # request IDs. Needs Workers Tail Read on the dev token (enophics/secrets); without it the report says so.
+      - name: Tail the dev Worker during the E2E
+        if: needs.authorize.outputs.stage == 'dev'
+        continue-on-error: true
+        working-directory: api
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.cloudflare.outputs.token }}
+        run: |
+          nohup ./node_modules/.bin/wrangler tail --config "$WRANGLER_CONFIG" --format json > "$RUNNER_TEMP/worker-tail.jsonl" 2> "$RUNNER_TEMP/worker-tail.err" &
+          echo "TAIL_PID=$!" >> "$GITHUB_ENV"
+
+      - name: Health check
+        run: bash .github/scripts/health.sh "$PUBLIC_URL"
+
+      # Cloudflare Web Analytics is off for nightmail.dev: Cloudflare injects its script into the HTML it serves when it is
+      # on. Tell us if it is switched back on. If it is, the content security policy (app/public/_headers) blocks the script,
+      # so the only effect is a console error on every page, not a broken page. Production only: dev.nightmail.dev is
+      # another account's zone, with Web Analytics still on. It marks the step failed and annotates the run but doesn't
+      # fail the deploy: the Worker is already live, and a zone setting is no reason to stop the support Worker's deploy.
+      - name: No page carries Cloudflare's analytics script
+        if: needs.authorize.outputs.stage == 'production'
+        continue-on-error: true
+        run: bash .github/scripts/no-analytics.sh "$PUBLIC_URL"
+
+      - name: Live dev E2E
+        if: needs.authorize.outputs.stage == 'dev'
+        id: e2e
+        working-directory: api
+        timeout-minutes: 5
+        env:
+          NIGHTMAIL_E2E_URL: ${{ env.PUBLIC_URL }}
+          NIGHTMAIL_E2E_API_KEY: ${{ env.E2E_API_KEY }}
+          NIGHTMAIL_E2E_DOMAIN: ${{ vars.E2E_DOMAIN }}
+          NIGHTMAIL_E2E_DOMAIN_ID: ${{ vars.E2E_DOMAIN_ID }}
+          NIGHTMAIL_E2E_REGION: us-east-2
+          NIGHTMAIL_E2E_ALLOW_DESTRUCTIVE: '1'
+        run: bun run e2e
+
+      # Only the failed steps' own requests, and only Nightmail's structured fields: the report becomes a public issue.
+      - name: Keep the Worker log lines of the failed requests
+        if: ${{ !cancelled() && needs.authorize.outputs.stage == 'dev' && steps.e2e.outcome == 'failure' }}
+        continue-on-error: true
+        working-directory: api
+        run: bash ../.github/scripts/e2e-worker-logs.sh e2e-report.json "$RUNNER_TEMP/worker-tail.jsonl" "$RUNNER_TEMP/worker-tail.err" > e2e-worker-logs.json
+
+      - name: Stop the tail
+        if: always() && env.TAIL_PID != ''
+        run: kill "$TAIL_PID" 2>/dev/null || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && needs.authorize.outputs.stage == 'dev' && (steps.e2e.outcome == 'success' || steps.e2e.outcome == 'failure') }}
+        with:
+          name: dev-e2e-${{ needs.authorize.outputs.sha }}-${{ github.run_attempt }}
+          path: |
+            api/e2e-report.json
+            api/e2e-worker-logs.json
+          if-no-files-found: warn
+
+  # A failed live dev E2E opens (or comments on) one issue with the failed steps, their request IDs and the Worker's
+  # log lines for those requests. Production stays blocked exactly as before: it requires a passing dev E2E for its SHA.
+  e2e-issue:
+    name: Report the dev E2E failure
+    needs: [authorize, deploy]
+    if: always() && needs.authorize.outputs.stage == 'dev' && needs.deploy.outputs.e2e == 'failure'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: dev-e2e-${{ needs.authorize.outputs.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/e2e
+      - name: Open or update the dev E2E issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.authorize.outputs.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash .github/scripts/e2e-issue.sh "$RUNNER_TEMP/e2e"
+
+  # The support Worker (support/README.md): bane-support-dev beside bane-dev, bane-support beside bane-production. It runs
+  # alongside Nightmail; its first write waits for Nightmail's healthy SupportPlatform entrypoint. Off until the repository variable
+  # SUPPORT_DEPLOY is 'true': its D1 database, support address and Worker secrets are set up once by hand, and its secrets
+  # (CONSOLE_GATEWAY_KEY and the rest) are set with `wrangler secret put`, never read here.
+  support:
+    name: Deploy support ${{ needs.authorize.outputs.stage }} ${{ needs.authorize.outputs.sha }}
+    needs: [authorize, pulumi]
+    if: >-
+      !cancelled() && needs.authorize.result == 'success' &&
+      (needs.pulumi.result == 'success' || needs.pulumi.result == 'skipped') &&
+      inputs.preview != true && vars.SUPPORT_DEPLOY == 'true'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    environment: ${{ github.ref_name }}
+    env:
+      STAGE: ${{ needs.authorize.outputs.stage }}
+      AUTHORIZED_ATTEMPT: ${{ needs.authorize.outputs.attempt }}
+      CF_ACCOUNT_ID: ${{ needs.authorize.outputs.stage == 'dev' && 'd8e944f537ceef3f06a5bd3aec1d7a53' || '15d29c8639fd3733b1b5486a2acfd968' }}
+    steps:
+      - *unfrozen
+      - *stage-tip
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.authorize.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: 24.16.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.14
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.bun/install/cache
+          key: support-deploy-bun-1.3.14-${{ github.ref_name }}-${{ runner.arch }}-${{ hashFiles('support/bun.lock') }}
+      - run: bun install --frozen-lockfile
+        working-directory: support
+
+      - name: Configure the stage
+        run: |
+          case "$STAGE" in
+            dev) config=wrangler.dev.jsonc; database=nightmail-support-dev; url=https://support.dev.nightmail.dev ;;
+            production) config=wrangler.prod.jsonc; database=nightmail-support; url=https://support.nightmail.dev ;;
+            *) echo "::error::unknown stage $STAGE"; exit 1 ;;
+          esac
+          { echo "SUPPORT_CONFIG=$config"; echo "SUPPORT_DATABASE=$database"; echo "SUPPORT_URL=$url"; } >> "$GITHUB_ENV"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::604439173067:role/github/nightmail-${{ env.STAGE }}
+          role-session-name: nightmail-${{ env.STAGE }}-support-${{ github.run_id }}
+          aws-region: us-east-1
+
+      - *stage-tip
+
+      - name: Mint a short-lived Cloudflare token
+        id: cloudflare
+        uses: ./.github/actions/cloudflare-token
+        with:
+          account-id: ${{ env.CF_ACCOUNT_ID }}
+
+      - *stage-tip
+
+      # The token verifies at once, but D1's API can refuse a just-minted token for a few seconds (Authentication error
+      # 10000; the Nightmail job above never sees it because its first call comes ~10 s after minting). Retry only that error:
+      # migrations apply is idempotent and fails before running anything.
+      - name: Require this attempt's healthy main Worker before changing support
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_JOB: Deploy ${{ needs.authorize.outputs.stage }} ${{ needs.authorize.outputs.sha }}
+        run: |
+          # Same workflow, SHA, stage and run attempt. Bootstrap and API changes cannot race the service binding.
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          # GitHub's API can answer one request with a 5xx; only ten failed reads in a row stop the deploy.
+          failed=0
+          while :; do
+            if ! jobs=$(gh api "$endpoint"); then
+              failed=$((failed + 1))
+              if [ "$failed" -ge 10 ]; then exit 1; fi
+              sleep 3; continue
+            fi
+            failed=0
+            job=$(jq -c --arg job "$DEPLOY_JOB" '[.jobs[] | select(.name == $job)] | first' <<< "$jobs")
+            if jq -e '.status == "completed" and .conclusion != "success"' <<< "$job" >/dev/null; then exit 1; fi
+            if jq -e 'any(.steps[]?; .name == "Health check" and .conclusion == "success")' <<< "$job" >/dev/null; then break; fi
+            sleep 3
+          done
+      - *stage-tip
+
+      - name: Migrate the support database
+        working-directory: support
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.cloudflare.outputs.token }}
+        run: |
+          set -o pipefail
+          out="$RUNNER_TEMP/support-migrate.log"
+          for attempt in 1 2 3 4 5 6; do
+            if ./node_modules/.bin/wrangler d1 migrations apply "$SUPPORT_DATABASE" --remote --config "$SUPPORT_CONFIG" 2>&1 | tee "$out"; then exit 0; fi
+            grep -q 'code: 10000' "$out" || exit 1
+            echo "::warning::D1 refused the new token (attempt $attempt); retrying in 10 s"
+            sleep 10
+          done
+          echo "::error::D1 kept refusing the token"; exit 1
+
+      - name: Deploy the support Worker
+        working-directory: support
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ steps.cloudflare.outputs.token }}
+        run: |
+          source ../.github/scripts/cloudflare-retry.sh
+          cloudflare_retry ./node_modules/.bin/wrangler deploy --config "$SUPPORT_CONFIG" > /dev/null
+
+      - name: Health check
+        run: |
+          for attempt in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 10 --doh-url https://cloudflare-dns.com/dns-query "$SUPPORT_URL/health" | jq -e '.status == "ok"' > /dev/null; then exit 0; fi
+            echo "Support health not ready (attempt $attempt)"
+            sleep 10
+          done
+          echo "::error::$SUPPORT_URL/health did not answer ok"; exit 1

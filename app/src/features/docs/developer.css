@@ -1,0 +1,108 @@
+.developer-section { gap: var(--space-16); }
+.developer-url { display: flex; align-items: center; gap: var(--space-8); min-width: 0; min-height: 28px; }
+/* One mono line; long values scroll instead of wrapping. */
+.developer-url > code { min-width: 0; overflow-x: auto; white-space: nowrap; }
+.developer-url > .copy-action { flex-shrink: 0; }
+.developer-url > .cluster { flex-shrink: 0; }
+/* Icon-only actions: small mark, 40px hit area from a pseudo-element, so nothing around it moves. */
+.ui-button.developer-copy-icon { position: relative; display: inline-grid; place-items: center; padding: 0; width: var(--control-height-sm); height: var(--control-height-sm); flex-shrink: 0; color: var(--color-muted); }
+.ui-button.developer-copy-icon::before { content: ''; position: absolute; inset: -8px; }
+.developer-copy-icon .copy-action__icon svg { width: 14px; height: 14px; }
+.developer-copy-icon[data-copied] { color: var(--color-success); }
+.developer-copy { max-width: 72ch; margin: 0; text-wrap: pretty; }
+/* Code keeps its lines: a long line scrolls sideways instead of breaking a word ("s / ubject") in the middle. */
+.developer-code { margin: 0; padding: var(--space-12) var(--space-16); background: var(--color-layer-1); border-radius: var(--radius-sm); font-size: var(--text-sm); line-height: var(--leading-sm); white-space: pre; overflow-x: auto; min-width: 0; }
+.developer-steps { margin: 0; padding-inline-start: var(--space-24); max-width: 72ch; }
+.developer-steps li + li { margin-top: var(--space-12); }
+.developer-steps code { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .ui-button.developer-copy-icon::before { inset: -10px; } .first-send-test .ui-button { min-height: 44px; } }
+@media (max-width: 560px) {
+  .developer-code { padding: var(--space-12); font-size: var(--text-xs); white-space: pre; overflow: auto; }
+}
+.developer-client-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-width: 0; }
+.developer-client-bar > :first-child { min-width: 0; }
+@media (max-width: 560px) { .developer-code.developer-code--wrap { white-space: pre-wrap; } }
+.developer-client-panels { display: grid; min-width: 0; }
+.developer-client-panel { grid-area: 1 / 1; min-width: 0; }
+.developer-client-panel:not([data-active]) { visibility: hidden; }
+
+.first-send-test { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-12); }
+/* TestSentLine: queued, delivered and any other outcome in one cell; only the one that applies shows. */
+.first-send-line { display: inline-grid; }
+.first-send-line > * { grid-area: 1 / 1; }
+.first-send-line > :not([data-shown]) { visibility: hidden; }
+/* View in Logs wraps whole, never "View in" at a line's end and "Logs" under it. */
+.first-send-logs { white-space: nowrap; }
+/* Copy sits at the top-right of the code it copies. */
+.developer-snippet { position: relative; min-width: 0; }
+.developer-snippet > .developer-code { padding-right: calc(var(--space-8) + var(--control-height-sm) + var(--space-16)); }
+/* A config never breaks a key or URL across lines; it scrolls instead. */
+.developer-snippet > .developer-code:not(.developer-code--wrap) { white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.ui-button.developer-snippet__copy { position: absolute; top: var(--space-8); right: var(--space-8); }
+/* Wider on desktop for the configs; on a phone it stays the full-width bottom sheet. */
+@media (min-width: 641px) { .ui-dialog.connect-agent-dialog { width: min(640px, calc(100vw - 32px)); } }
+.connect-agent__empty { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-8) var(--space-12); font-size: var(--text-sm); }
+/* The agent prompt is prose for an agent to read: it wraps at every width instead of hiding its long lines behind a sideways scroll. */
+.developer-code.developer-code--prompt { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* AgentPromptPanel (Get started, Docs): Copy, its line, then the prompt in a box that scrolls, its text fading where it
+   runs on. The page sets the box's height. */
+.agent-prompt__actions { display: flex; }
+.agent-prompt__actions[data-pending] { visibility: hidden; }
+@media (max-width: 640px) { .agent-prompt__actions > .ui-button { flex: 1; } }
+.agent-prompt__line { margin: 0; font-size: var(--text-sm); line-height: var(--leading-sm); }
+.agent-prompt__box.developer-code { display: flex; padding: 0; overflow: hidden; }
+.agent-prompt__box > code { flex: 1; min-width: 0; padding: var(--space-12) var(--space-16); overflow-y: auto; --fade-top: 0px; --fade-bottom: 0px;
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent); }
+/* The send example takes the height of the tab shown: cURL doesn't leave the gap TypeScript needs. A click resizes it, which is not a layout shift. */
+.developer-client-panels--fit > .developer-client-panel:not([data-active]) { display: none; }
+/* Connect an agent: a fixed height, so the client panels (one shared cell) and the agents list loading or growing move
+   nothing; the body scrolls. */
+@media (min-width: 641px) { .ui-dialog.connect-agent-dialog { height: min(680px, calc(100dvh - var(--dialog-top) - 16px)); } }
+.ui-dialog.ui-dialog--sheet.connect-agent-dialog { height: calc(100dvh - var(--keyboard-inset, 0px) - max(24px, env(safe-area-inset-top))); }
+/* The body is a column, so the agent prompt's box takes the height the dialog leaves below it. */
+.connect-agent-dialog .ui-dialog__body { flex: 1; display: flex; flex-direction: column; }
+.stack.connect-agent { flex: 1 0 auto; gap: var(--space-24); }
+/* Docs and Limit to one inbox lead the footer, their text on the body's edge (a ghost button's inset pulled back), and
+   Done stays on the right. On a phone the three labels don't fit the sheet's equal thirds, so they stack full width,
+   Done at the bottom, as Continue by email's do (Docs and Done alone keep the sheet's halves). */
+.connect-agent-dialog .ui-dialog__footer > .connect-agent__aside:first-child { margin-inline-start: calc(-1 * var(--button-pad-x)); }
+.connect-agent-dialog .ui-dialog__footer > .connect-agent__aside + :not(.connect-agent__aside) { margin-left: auto; }
+.ui-dialog--sheet.connect-agent-dialog .ui-dialog__footer > .ui-button { margin: 0; }
+.ui-dialog--sheet.connect-agent-dialog .ui-dialog__footer:has(> .connect-agent__aside + .connect-agent__aside) { flex-direction: column; align-items: stretch; }
+.ui-dialog--sheet.connect-agent-dialog .ui-dialog__footer:has(> .connect-agent__aside + .connect-agent__aside) > .ui-button { flex: none; }
+:is(.connect-agent__url, .developer-client-panels)[data-pending] { visibility: hidden; }
+/* A command wraps inside its box at every width, so all of it is in view. */
+.developer-snippet > .developer-code.connect-agent__command { white-space: pre-wrap; overflow-wrap: anywhere; }
+.connect-agent__open { align-self: flex-start; gap: var(--space-6); }
+.connect-agent__open svg { width: 14px; height: 14px; }
+.connect-agent__who > :last-child:not(:first-child) { color: var(--color-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
+/* Connected agents: one 53px row each, straight on the dialog's surface. */
+.connect-agent__agents { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.connect-agent__agent { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); height: 53px; font-size: var(--text-sm); line-height: var(--leading-sm); }
+.connect-agent__agent[data-fresh] { animation: ui-appear 240ms ease-out; }
+.connect-agent__who { display: flex; flex-direction: column; min-width: 0; }
+.connect-agent__who > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.connect-agent__who a { color: var(--color-text); text-decoration: none; }
+.connect-agent__who a:is(:hover, :focus-visible) { text-decoration: underline; text-underline-offset: 3px; }
+.connect-agent__done { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-4); color: var(--color-success); }
+.connect-agent__waiting { justify-content: flex-start; gap: var(--space-8); }
+.connect-agent__pulse { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--color-muted); animation: connect-agent-pulse 1.6s ease-in-out infinite; }
+@keyframes connect-agent-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .connect-agent__pulse, .connect-agent__agent[data-fresh] { animation: none; } }
+/* The agent prompt's setup line (agent-setup.tsx AgentSetupStatus): every state laid out in one cell, so a change never
+   moves what is below it. */
+.agent-setup-status { display: grid; min-width: 0; color: var(--color-muted); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.agent-setup-status > p { grid-area: 1 / 1; display: flex; align-items: flex-start; gap: var(--space-8); min-width: 0; margin: 0; text-wrap: pretty; }
+.agent-setup-status > p:not([data-active]) { visibility: hidden; }
+.agent-setup-status > p[data-state='connected'] { color: var(--color-success); }
+.agent-setup-status__key { display: inline-block; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.agent-setup-status > p[data-state='connected'][data-active] { animation: ui-appear 240ms ease-out; }
+.agent-setup-status strong { font-weight: var(--font-weight-bold); }
+.agent-setup-status__mark { display: inline-grid; place-items: center; width: 14px; height: var(--leading-sm); flex-shrink: 0; }
+@media (prefers-reduced-motion: reduce) { .agent-setup-status > p[data-active] { animation: none; } }
+/* Connect an agent's prompt tab: same panel as Get started, its preview filling the dialog's fixed height (260px at least). */
+.connect-agent__prompt { flex: 1 0 auto; gap: var(--space-12); }
+.connect-agent__prompt .agent-prompt__box { flex: 1 0 260px; }
+/* Only the chosen client's setup takes space, so the agents list sits right under its steps; the dialog's height is fixed,
+   so a different client moves nothing outside it. */
+.connect-agent .developer-client-panel:not([data-active]) { display: none; }

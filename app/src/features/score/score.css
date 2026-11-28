@@ -1,0 +1,117 @@
+/* Sender score. Flat: solid cards (no edge line), mono figures, colour only on the score card, the grades and the parts' states.
+   Every block has a fixed height in every state (loading, calibrating, graded), so loading never shifts layout. */
+/* The score card (the sidebar's, and Overview's where there is no sidebar): one tile, its colour the score's on the ramp
+   in tokens.css (--score-*), under Arc's film grain: 220px (two screen pixels a grain on a 2× screen), at half that on
+   a 3× phone, where the full size read as blotches. Before a grade, while it loads and when it can't be read, the same
+   tile flat and neutral: the grain comes with the grade's colour, and a sentence says when the grade appears (grain
+   behind a pending sentence only read as noise nobody could explain). 64px in every state, so nothing moves when it loads. */
+.score-card {
+  --hue: calc(var(--score-hue-poor) + clamp(0, (var(--score, 0) - 25) / 50, 1) * (var(--score-hue-mid) - var(--score-hue-poor)) + clamp(0, (var(--score, 0) - 75) / 20, 1) * (var(--score-hue-high) - var(--score-hue-mid)));
+  --soft: var(--color-muted);
+  position: relative; display: flex; flex-direction: column; justify-content: space-between; width: 100%; height: 64px; padding: var(--space-12) var(--space-12) var(--space-8); overflow: hidden;
+  border: 0; border-radius: var(--radius-md); background-color: var(--score-neutral);
+  color: var(--color-text); font: inherit; text-align: left; text-decoration: none; font-variant-numeric: tabular-nums;
+  transition: background-color var(--motion-duration) var(--ease-standard), transform 160ms var(--ease-out-strong);
+}
+.score-card[data-scored] { background-image: url('./noise-light.png'); }
+@media (resolution >= 3dppx) { .score-card[data-scored] { background-size: 110px; } }
+.score-card[data-scored] { --soft: oklch(var(--score-soft-l) var(--score-soft-c) var(--hue)); background-color: oklch(var(--score-tile-l) var(--score-tile-c) var(--hue)); color: oklch(var(--score-ink-l) var(--score-ink-c) var(--hue)); }
+:is(a, button).score-card { cursor: pointer; }
+:is(a, button).score-card:active { transform: scale(.98); }
+@media (hover: hover) and (pointer: fine) {
+  :is(a, button).score-card:hover { background-color: var(--score-neutral-hover); }
+  :is(a, button).score-card[data-scored]:hover { background-color: oklch(var(--score-tile-hover-l) var(--score-tile-c) var(--hue)); }
+}
+:is(a, button).score-card:focus-visible { background-color: var(--score-neutral-hover); }
+:is(a, button).score-card[data-scored]:focus-visible { background-color: oklch(var(--score-tile-hover-l) var(--score-tile-c) var(--hue)); }
+.score-card[data-loading] { animation: ui-pulse 1.2s ease-in-out infinite alternate; }
+.score-card__label { color: var(--soft); font-size: var(--text-xs); line-height: 16px; }
+/* The number with its grade, and (when there is one) the 14-day move or the progress to a first grade at the end. */
+.score-card__row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); height: 28px; }
+.score-card__figure { display: flex; align-items: baseline; gap: var(--space-6); }
+.score-card__figure b { font-family: var(--font-mono); font-size: var(--text-display); line-height: 28px; font-weight: 400; letter-spacing: -.02em; }
+.score-card__grade { font-family: var(--font-mono); font-size: var(--text-section); line-height: 16px; font-weight: 700; }
+.score-card__note { min-width: 0; overflow: hidden; color: var(--soft); font-size: var(--text-xs); line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+/* Before a grade: the sentence in the row's 28px, two lines at most, at the card's foot on a wide card. */
+.score-card__pending { display: -webkit-box; max-height: 28px; overflow: hidden; color: var(--color-text); font-size: var(--text-xs); line-height: 14px; text-wrap: pretty; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+/* Next steps: a short list of places to go; rows fade up in sequence. */
+.next-steps { display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; }
+.next-steps__title { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--font-weight-bold); }
+.next-steps ul { margin: 0; padding: 0; list-style: none; }
+.next-steps li { animation: row-enter 220ms var(--ease-out-strong) both; animation-delay: calc(var(--i, 0) * 40ms); }
+.next-steps li > a { display: flex; align-items: center; gap: var(--space-8); min-height: 36px; color: var(--color-text); text-decoration: none; font-size: var(--text-sm); }
+.next-steps li > a > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.next-steps li > a .muted { font-size: var(--text-xs); white-space: nowrap; }
+.next-steps li > a svg { flex-shrink: 0; color: var(--color-muted); transition: transform 160ms var(--ease-out-strong); }
+@media (hover: hover) and (pointer: fine) {
+  .next-steps li > a:hover > :first-child { text-decoration: underline; text-underline-offset: 4px; }
+  .next-steps li > a:hover svg { transform: translate(2px, -2px); }
+}
+.next-steps li > a:focus-visible { text-decoration: none; }
+.next-steps li > a:focus-visible > :first-child { color: var(--color-text); text-decoration: underline; text-underline-offset: 4px; }
+
+/* The score card's standing dot (Warn and up), in its top-right corner: positioned, so it never moves anything. */
+.score-card > .score-card__alert { position: absolute; top: 12px; right: 12px; width: 6px; height: 6px; border-radius: 50%; background: var(--tone-marker); animation: score-alert-in 240ms var(--ease-out-strong) both; }
+@keyframes score-alert-in { from { opacity: 0; transform: scale(.4); } }
+
+/* Phone: 44px targets for the next steps and the standing card's link. */
+@media (max-width: 640px) {
+  .next-steps li > a { min-height: 44px; }
+  .standing-card__docs { display: inline-flex; align-items: center; min-height: 44px; margin-block: calc(-1 * var(--space-12)); }
+}
+
+/* Overview's standing card (Warn and up): tone from the step, three parts and the release action. */
+.standing-card { display: flex; flex-direction: column; gap: var(--space-12); padding: var(--space-12); border: 0; border-radius: var(--radius-sm); background: var(--tone-bg); font-size: var(--text-sm); line-height: var(--leading-sm); scroll-margin-top: var(--space-24); }
+.standing-card__head { display: flex; align-items: center; gap: var(--space-8); }
+.standing-card__head h2 { flex: 1; min-width: 0; color: var(--tone-ink); font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--font-weight-bold); }
+.standing-card__dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--tone-marker); }
+.standing-card__part { display: flex; flex-direction: column; gap: var(--space-4); }
+.standing-card__part h3 { color: var(--color-muted); font-family: var(--font-body); font-size: var(--text-xs); line-height: 14px; font-weight: 400; }
+.standing-card__part p, .standing-card__action p { margin: 0; text-wrap: pretty; }
+.standing-card__part ul, .standing-checklist { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding-inline-start: var(--space-20); font-variant-numeric: tabular-nums; }
+.standing-card__action { display: flex; align-items: center; gap: var(--space-8); }
+.standing-card__action p { font-size: var(--text-xs); line-height: var(--leading-xs); }
+.standing-card__docs { align-self: flex-start; font-size: var(--text-xs); line-height: var(--leading-xs); }
+.standing-release { display: flex; flex-direction: column; gap: var(--space-12); }
+@media (prefers-reduced-motion: reduce) { .score-card__alert { animation: none; } }
+
+/* The explainer: the status, what counts, how it is graded and the six parts. */
+.score-about { width: min(600px, calc(100vw - 32px)); }
+.score-about .ui-dialog__body { display: flex; flex-direction: column; gap: var(--space-16); }
+/* The body scrolls; its blocks keep their full height instead of shrinking into each other. */
+.score-about .ui-dialog__body > * { flex-shrink: 0; }
+.score-about__status { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--space-16); row-gap: var(--space-8); min-height: 56px; padding: var(--space-12) 0; font-variant-numeric: tabular-nums; }
+.score-about__status > b { min-width: 2ch; font-family: var(--font-mono); font-size: var(--text-display); line-height: 32px; font-weight: 400; letter-spacing: -.03em; text-align: left; }
+.score-about__status-text { display: flex; flex-direction: column; gap: var(--space-4); font-size: var(--text-sm); line-height: var(--leading-sm); }
+.score-about__status-text .muted { font-size: var(--text-xs); line-height: var(--leading-xs); }
+/* The grade is text, in the text colour. */
+.score-about__grade { font-family: var(--font-mono); }
+.score-about__status:has(.score-about__history) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.score-about__history { display: flex; align-items: flex-end; gap: var(--space-2); width: 98px; height: 20px; }
+.score-about__history > span { flex: 1; height: 100%; border-radius: 0; background: var(--color-series); transform-origin: bottom; }
+.score-about__history > span[data-last] { background: var(--color-series-strong); }
+.score-about__limit { grid-column: 1 / -1; padding-top: var(--space-8); font-size: var(--text-xs); line-height: var(--leading-xs); text-wrap: pretty; }
+.score-about__section ul { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding-inline-start: var(--space-20); text-wrap: pretty; }
+.score-about__progress { grid-column: 1 / -1; position: relative; display: block; height: 4px; overflow: hidden; border-radius: var(--radius-2xs); background: var(--color-layer-2); }
+.score-about__progress > i { position: absolute; inset: 0 auto 0 0; width: var(--share); border-radius: inherit; background: var(--color-contrast); }
+.score-about__section { font-size: var(--text-sm); line-height: var(--leading-sm); }
+.score-about__section h3 { font-size: var(--text-sm); font-weight: var(--font-weight-bold); }
+.score-about__section code { font-size: var(--text-xs); }
+/* The six parts as metric rows: name and weight, the part's score as a meter (a tick at 80), its measured value and score. */
+.score-about__factors { margin: 0; padding: 0; list-style: none; --metric-spark: 140px; --metric-value: 120px; }
+.score-about__factors > li { margin: 0 calc(-1 * var(--focus-reach)); padding: 0 var(--focus-reach); border-radius: var(--radius-xs); font-size: var(--text-sm); line-height: var(--leading-sm); scroll-margin: var(--space-8); }
+.score-about__factors > li[data-focus] { background: var(--color-active-bg); }
+.score-about__factors .ui-metric__spark > .ui-meter { height: 2px; }
+.score-about__factors .ui-metric__unit { margin-left: var(--space-6); }
+.score-about__part-score { color: var(--tone-ink); }
+.score-about__part-score.ui-tone--neutral { color: var(--color-muted); }
+.score-about__out-of { color: var(--color-faint); }
+@media (max-width: 640px) { .score-about__factors { --metric-spark: 56px; --metric-value: 104px; } }
+/* How it's graded: what each part measures, its name leading its definition. */
+.score-about__bases { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; text-wrap: pretty; }
+.score-about__bases dt { display: inline; margin-right: var(--space-6); font-weight: var(--font-weight-bold); }
+.score-about__bases dd { display: inline; margin: 0; }
+.score-about__factor-name { display: flex; align-items: baseline; gap: var(--space-8); font-weight: var(--font-weight-bold); }
+.score-about__factor-name .muted { font-weight: normal; font-size: var(--text-xs); }
+.score-about__factor-now { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

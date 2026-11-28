@@ -1,0 +1,51 @@
+/* The support inbox list (/support), Signal Log: a dense list beside its facet rail (cards on a phone). Borderless: the
+   list sits on the page's own surface; no rule draws a row or a column, and rows show hover and selection as a solid
+   fill. Labels are small mono caps, statuses a dot and a word; the accent stays on buttons. A conversation's own styles
+   are in conversation.css. */
+.sinbox-page { display: flex; flex-direction: column; gap: var(--page-gap); min-width: 0; }
+.sinbox-page > .sinbox-toolbar { padding-bottom: 0; }
+/* A tab's count holds its width while it loads (Tabs draws the slot empty), so the tabs after it never move. */
+.sinbox-tabs .ui-tab__count { min-width: 16px; text-align: left; }
+.sinbox-toolbar { justify-content: space-between; }
+.sinbox-toolbar .sinbox-channel-select { width: 156px; }
+.sinbox-more { align-self: flex-start; margin-top: var(--space-12); }
+
+/* The list: dense rows like the log stream; who and what in the body face, everything else in small mono. */
+.sinbox-table { --table-row-height: var(--row-height-dense); }
+.sinbox-table .ui-table td:is([data-col='status'], [data-col='activity']) { font-family: var(--font-mono); font-size: var(--text-xs); letter-spacing: -.01em; }
+.sinbox-table .ui-table td[data-col='activity'] { color: var(--color-muted); }
+/* A tablet's list: narrower status and customer, so the conversation and its last message keep their room. */
+@media (max-width: 1199px) { .sinbox-table { --sinbox-customer: 20%; --sinbox-status: 148px; } }
+.sinbox-who { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.sinbox-unread { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.sinbox-who[data-unread] .sinbox-unread { background: var(--color-text); }
+.sinbox-who[data-unread] .sinbox-who__name { font-weight: var(--font-weight-bold); }
+.sinbox-channel { display: inline-flex; flex: none; color: var(--color-faint); }
+.sinbox-channel svg { width: 14px; height: 14px; }
+.sinbox-who__name { display: block; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Who filed agent feedback, quiet after its workspace: it fades out where it runs out of room. */
+.sinbox-who__by { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--color-muted); font-weight: var(--font-weight-regular); white-space: nowrap; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5em), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 1.5em), transparent); }
+.sinbox-who__by::before { content: '·'; margin-right: var(--space-6); color: var(--color-faint); }
+.sinbox-who__name .private-address__value { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.sinbox-subject { display: flex; align-items: baseline; gap: var(--space-8); min-width: 0; }
+.sinbox-subject__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sinbox-subject__text { flex: 0 1 auto; max-width: 60%; }
+.sinbox-subject__text:only-child { max-width: none; }
+.sinbox-subject__text[data-placeholder] { color: var(--color-muted); }
+/* The last message itself, after the subject on the same line: it takes what room is left, then fades out. */
+.sinbox-preview { flex: 1 1 0; min-width: 0; overflow: hidden; color: var(--color-muted); white-space: nowrap; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.5em), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 1.5em), transparent); }
+.sinbox-preview__by { color: var(--color-faint); }
+/* A card's own line for the last message, under the subject. */
+.ui-card__segment > .sinbox-preview { display: block; }
+.ui-card__segment .sinbox-subject__text { max-width: none; }
+/* No rule under a row (the shared table draws none in the borderless console either). */
+.sinbox-page .ui-table :is(th, td) { border-bottom: 0; }
+
+/* The shortcuts sheet. */
+.sinbox-keys { display: grid; margin: 0; font-size: var(--text-sm); }
+.sinbox-keys > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--space-12); min-height: var(--row-height-dense); }
+.sinbox-keys dt { display: flex; gap: var(--space-4); }
+.sinbox-keys dd { margin: 0; }
+.sinbox-keys kbd { min-width: 20px; padding: 0 var(--space-4); border-radius: var(--radius-xs); background: var(--color-chip, var(--color-layer-2)); font-family: var(--font-mono); font-size: var(--text-label); line-height: 18px; text-align: center; }
+/* A card leaves out what a row has nothing for (no ticket). */
+.sinbox-table .ui-card__segment:empty { display: none; }

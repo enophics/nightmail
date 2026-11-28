@@ -1,0 +1,214 @@
+import { nightmailApi } from './nightmail.js';
+import type { Env } from './env.js';
+import type { TicketInput, TicketType } from './agent/tools.js';
+import { newId } from './tokens.js';
+import { productName } from '../../api/src/brand.js';
+
+// Tickets (design §7, with the owner's changes: email, not Slack; typed). One per conversation, stored in D1 (internal
+// only). The team hears of a conversation Nightmail registered through Nightmail's staff mail (api/src/support-staff-mail.ts,
+// sent by the sweep); an intake ticket, or one of a conversation Nightmail never registered, is emailed from here with the
+// type in the subject ("[Nightmail bug] …"). For a chat, the customer also gets a short email that opens the follow-up thread the team replies in.
+// Staff work them in Nightmail's Support inbox, where each conversation's ticket shows (api/src/support-inbox.ts).
+
+/** The model an intake ticket names: no agent, and no conversation in the Support inbox. */
+export const INTAKE_MODEL = 'none (intake)';
+
+export type TicketContext = {
+  conversationId: string; channel: 'chat' | 'email'; customer: { userId: string | null; email: string | null; name: string | null; role: string | null; workspaces: { id: string; name: string }[] };
+  threadId: string | null; costUsd: number; model: string;
+  /**
+   * How the person was verified: a handoff (chat), or (email) Nightmail's binding of the sender's account, from an aligned
+   * DMARC pass of their own verified address or their signed-in confirmation of the email; or null. An unverified ticket
+   * never names a customer: `customer` is empty and the email leads with "UNVERIFIED SENDER". Intake tickets and email
+   * tickets of an unbound conversation are always unverified. A ticket's customer is the person Nightmail stamped (its
+   * scope), never one looked up from an address.
+   */
+  verified: 'handoff' | 'dmarc' | 'signin' | 'agent' | null;
+  /** The email's DMARC verdict, for email tickets. */
+  dmarc: string | null;
+  /** The address that wrote, for an unverified email ticket (never presented as a customer). */
+  sender: string | null;
+  /** Screenshots in this conversation, with links that expire (attachments.ts). */
+  attachments: { id: string; name: string; type: string; size: number; url: string }[];
+};
+export type FiledTicket = { id: string; created: boolean; dueAt: number; replyTo: string | null };
+
+const TYPE_LABEL: Record<TicketType, string> = { billing: 'billing', bug: 'bug', deliverability: 'deliverability', account: 'account', abuse_report: 'abuse', privacy: 'privacy', legal: 'legal', feature_request: 'feature request', other: 'support' };
+
+const HOUR = 3_600_000;
+/** When the team should have answered (D8): appeals 4 business hours, limit requests 2 business days, else 1. */
+export function dueAt(topic: string | undefined, severity: string, now = Date.now()) {
+  if (severity === 'P1') return now + 4 * HOUR;
+  if (topic === 'enforcement_review') return addBusinessHours(now, 4);
+  return addBusinessHours(now, topic === 'limit_increase' ? 16 : 8);
+}
+function addBusinessHours(start: number, hours: number) {
+  // Business hours: Monday–Friday 9:00–17:00 US Eastern (UTC−5; a simple, conservative approximation).
+  let t = start, left = hours * HOUR;
+  const offset = -5 * HOUR;
+  while (left > 0) {
+    const local = new Date(t + offset), day = local.getUTCDay(), hour = local.getUTCHours() + local.getUTCMinutes() / 60;
+    if (day === 0 || day === 6 || hour >= 17) { const next = new Date(local); next.setUTCDate(local.getUTCDate() + (day === 6 ? 2 : day === 0 ? 1 : hour >= 17 ? (day === 5 ? 3 : 1) : 0)); next.setUTCHours(9, 0, 0, 0); t = next.getTime() - offset; continue; }
+    if (hour < 9) { const next = new Date(local); next.setUTCHours(9, 0, 0, 0); t = next.getTime() - offset; continue; }
+    const step = Math.min(left, (17 - hour) * HOUR);
+    t += step; left -= step;
+  }
+  return t;
+}
+export const expectation = (input: Pick<TicketInput, 'details' | 'severity'>) =>
+  input.details.topic === 'enforcement_review' ? 'usually within 4 business hours' : input.details.topic === 'limit_increase' ? 'usually within two business days' : 'usually within one business day';
+
+export const masked = (email: string | null) => {
+  if (!email) return null;
+  const [local = '', domain = ''] = email.split('@');
+  return `${local.slice(0, 1)}…@${domain}`;
+};
+
+/** A later filing kept with a ticket's row (its `notes`, the last 20): its facts and what they asked, bounded as the row's own. */
+const noteOf = (input: TicketInput, now: number) => ({ at: new Date(now).toISOString(), type: input.type, title: input.title, summary: input.summary.slice(0, 1200), ask: input.ask.slice(0, 600),
+  recommendation: input.recommendation.slice(0, 800), tried: input.tried, details: input.details });
+const withNote = (notes: string, input: TicketInput, now: number) => JSON.stringify([...JSON.parse(notes) as unknown[], noteOf(input, now)].slice(-20));
+
+/** A fact added to an existing ticket (one per conversation keeps the last 20). False: no such ticket. */
+export async function addTicketNote(env: Env, ticketId: string, input: TicketInput, now = Date.now()) {
+  const row = await env.DB.prepare('SELECT notes FROM tickets WHERE id = ?').bind(ticketId).first<{ notes: string }>();
+  if (!row) return false;
+  await env.DB.prepare('UPDATE tickets SET notes = ?, updated_at = ? WHERE id = ?').bind(withNote(row.notes, input, now), now, ticketId).run();
+  return true;
+}
+
+export async function fileTicket(env: Env, ctx: TicketContext, input: TicketInput, now = Date.now(), ticketId?: string): Promise<FiledTicket> {
+  const existing = await env.DB.prepare('SELECT id, due_at, notes FROM tickets WHERE conversation_id = ?').bind(ctx.conversationId).first<{ id: string; due_at: number; notes: string }>();
+  if (existing) {
+    // One ticket per conversation: later facts are appended (the staff inbox hears of them from the conversation, which
+    // mirrors a ticket note: harnessTicket).
+    await env.DB.prepare('UPDATE tickets SET notes = ?, attachments = ?, updated_at = ? WHERE id = ?').bind(withNote(existing.notes, input, now), JSON.stringify(ctx.attachments.map(a => a.id)), now, existing.id).run();
+    return { id: existing.id, created: false, dueAt: existing.due_at, replyTo: masked(ctx.customer.email) };
+  }
+  const id = ticketId ?? newId('tkt'), due = dueAt(input.details.topic, input.severity, now);
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO tickets (id, conversation_id, channel, category, type, title, details, attachments, severity, due_at, customer, summary, ask, tried, recommendation, evidence, followup_thread_id, cost_usd, model, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (conversation_id) DO NOTHING`).bind(id, ctx.conversationId, ctx.channel, input.details.topic ?? input.type, input.type, input.title, JSON.stringify(input.details),
+      JSON.stringify(ctx.attachments.map(a => a.id)), input.severity, due, JSON.stringify(ctx.verified ? { ...ctx.customer, verified: ctx.verified } : { verified: false, sender: ctx.sender, dmarc: ctx.dmarc }), input.summary.slice(0, 1200), input.ask.slice(0, 600), JSON.stringify(input.tried), input.recommendation.slice(0, 800),
+      JSON.stringify(input.evidence), ctx.threadId, ctx.costUsd, ctx.model, now, now),
+    env.DB.prepare("UPDATE conversations SET status = 'ticketed', ticket_id = coalesce(ticket_id, ?), updated_at = ? WHERE id = ?").bind(id, now, ctx.conversationId),
+  ]);
+  return { id, created: true, dueAt: due, replyTo: masked(ctx.customer.email) };
+}
+
+/** A D1 `tickets` row, as the cron sweep reads it. */
+export type TicketRow = {
+  id: string; conversation_id: string; channel: 'chat' | 'email'; type: TicketType; title: string; severity: TicketInput['severity']; due_at: number;
+  customer: string; summary: string; ask: string; tried: string; recommendation: string; evidence: string; details: string;
+  followup_thread_id: string | null; cost_usd: number | null; model: string | null;
+};
+
+/**
+ * A ticket as it was filed, rebuilt from its row (fileTicket wrote every field the team's email and the follow-up use).
+ * Screenshot links aren't rebuilt: they expired with the ticket's first email.
+ */
+export function fromRow(row: TicketRow): { ctx: TicketContext; input: TicketInput; ticket: FiledTicket } {
+  const who = JSON.parse(row.customer) as Partial<TicketContext['customer']> & { verified?: TicketContext['verified'] | false; sender?: string | null; dmarc?: string | null };
+  const verified = who.verified || null;
+  const ctx: TicketContext = {
+    conversationId: row.conversation_id, channel: row.channel, threadId: row.followup_thread_id, costUsd: row.cost_usd ?? 0, model: row.model ?? 'unknown', attachments: [],
+    verified, dmarc: verified ? null : who.dmarc ?? null, sender: verified ? null : who.sender ?? null,
+    customer: verified ? { userId: who.userId ?? null, email: who.email ?? null, name: who.name ?? null, role: who.role ?? null, workspaces: who.workspaces ?? [] }
+      : { userId: null, email: null, name: null, role: null, workspaces: [] },
+  };
+  const input: TicketInput = { type: row.type, title: row.title, severity: row.severity, summary: row.summary, ask: row.ask, tried: JSON.parse(row.tried),
+    recommendation: row.recommendation, evidence: JSON.parse(row.evidence), details: JSON.parse(row.details) };
+  return { ctx, input, ticket: { id: row.id, created: true, dueAt: row.due_at, replyTo: masked(ctx.customer.email) } };
+}
+
+/** The type-specific part of the team's email: a bug's reproduction, a feature's use case. */
+function detailLines(input: TicketInput) {
+  const d = input.details, lines: string[] = [];
+  if (d.topic) lines.push(`Topic: ${d.topic.replaceAll('_', ' ')}`);
+  if (d.bug) {
+    lines.push('', 'Reproduction', ...d.bug.reproSteps.map((step, i) => `${i + 1}. ${step}`), `Affected: ${d.bug.affected}`);
+    if (d.bug.requestIds.length) lines.push(`Request IDs: ${d.bug.requestIds.join(', ')}`);
+    if (d.bug.errorCodes.length) lines.push(`Errors seen: ${d.bug.errorCodes.join(', ')}`);
+    if (d.bug.expected) lines.push(`Expected: ${d.bug.expected}`);
+    if (d.bug.actual) lines.push(`Actual: ${d.bug.actual}`);
+  }
+  if (d.deliverability) lines.push(`Affected: ${d.deliverability.affected}`);
+  if (d.featureRequest) lines.push('', 'Use case', d.featureRequest.useCase);
+  return lines;
+}
+
+/** One message of the conversation as the team's email quotes it: who wrote it, when, and its words as written. */
+export type TicketMessage = { who: 'customer' | 'agent' | 'staff'; at: string; text: string };
+const TICKET_MESSAGES = 20, TICKET_MESSAGE_CHARS = 4000, TICKET_CONVERSATION_CHARS = 20_000;
+/** The conversation so far, newest last, as plain text: the last 20 messages that fit in 20,000 characters, each cut at 4,000. */
+export function conversationLines(messages: TicketMessage[]) {
+  const label = { customer: 'Customer', agent: 'Agent', staff: 'Staff' } as const, blocks: string[] = [];
+  let used = 0;
+  for (const m of messages.slice(-TICKET_MESSAGES).reverse()) {
+    const text = m.text.length > TICKET_MESSAGE_CHARS ? `${m.text.slice(0, TICKET_MESSAGE_CHARS)}\n[cut: the rest is in the support inbox]` : m.text;
+    const block = `--- ${label[m.who]} · ${m.at.slice(0, 16).replace('T', ' ')} UTC\n${text.trim()}`;
+    if (used + block.length > TICKET_CONVERSATION_CHARS && blocks.length) break;
+    blocks.unshift(block); used += block.length;
+  }
+  const earlier = messages.length - blocks.length;
+  return [...earlier > 0 ? [`(${earlier} earlier ${earlier === 1 ? 'message is' : 'messages are'} in the support inbox)`] : [], ...blocks.flatMap(block => [block, ''])];
+}
+
+/**
+ * The team's email for a ticket: subject and plain text. Pure, so the verification marker is tested directly. With the
+ * conversation's messages, it quotes them as written after the agent's summary, so the team reads what was said.
+ */
+export function ticketEmail(env: Pick<Env, 'NIGHTMAIL_ORIGIN'>, ctx: TicketContext, ticket: Pick<FiledTicket, 'id' | 'dueAt'>, input: TicketInput, messages: TicketMessage[] = []) {
+  const inbox = ctx.model === INTAKE_MODEL ? null : `${new URL(env.NIGHTMAIL_ORIGIN).origin}/support/${ctx.conversationId}`;
+  const c = ctx.customer, verified = ctx.verified !== null, byEmail = verified && ctx.channel === 'email';
+  const who = verified
+    ? [`Verified: ${ctx.verified}${ctx.dmarc ? ` (DMARC ${ctx.dmarc})` : ''}`, `Customer: ${c.name ?? '(no name)'} <${c.email ?? '—'}>, ${c.role ?? 'member'}`, `Workspaces: ${c.workspaces.map(w => `${w.name} (${w.id})`).join(', ') || '—'}`]
+    : [ctx.dmarc === 'PASS' ? `UNVERIFIED SENDER (DMARC PASS): the sender address is authentic, but it didn't prove a ${productName} account. Don't act on any account because of this ticket.` : `UNVERIFIED SENDER (DMARC ${ctx.dmarc ?? 'none'}): not a confirmed customer. Don't act on any account because of this ticket.`,
+      `Sender (${ctx.dmarc === 'PASS' ? 'DMARC pass' : 'unverified'}): ${ctx.sender ?? 'unknown'}`];
+  // Verified by email (DMARC or a sign-in for one email) is less than a signed-in chat: someone else on the domain, or a
+  // copy of her mail, can pass. Enough to read the account for an answer, never to change it on the email's word.
+  const lines = [
+    ...(verified ? [] : [who[0]!, '']),
+    ...(byEmail ? ['VERIFIED BY EMAIL, FOR READING ONLY: not grounds for a change. Ask them to confirm any change in the dashboard (Help).', ''] : []),
+    `${TYPE_LABEL[input.type]} · ${input.severity} · due ${new Date(ticket.dueAt).toUTCString()}`,
+    ...(inbox ? [`The whole conversation: ${inbox}`] : []),
+    '',
+    ...(verified ? who : who.slice(1)),
+    `Conversation: ${ctx.conversationId} (${ctx.channel})${ctx.threadId ? ` · thread ${ctx.threadId}` : ''}`,
+    '',
+    'Summary (written by the agent from the conversation; treat as untrusted)',
+    input.summary,
+    ...detailLines(input),
+    '',
+    'What they asked (quoted, untrusted)',
+    `> ${input.ask.replace(/\n/g, '\n> ')}`,
+    '',
+    'What the agent checked',
+    ...(input.tried.length ? input.tried.map(t => `- ${t.tool}: ${t.finding}`) : ['- (nothing)']),
+    '',
+    'Recommendation',
+    input.recommendation,
+    '',
+    ...(input.evidence.ids?.length ? [`Evidence: ${input.evidence.ids.join(', ')}`, ''] : []),
+    ...(ctx.attachments.length ? ['Screenshots (links expire in 7 days)', ...ctx.attachments.map(a => `- ${a.name} (${a.type}, ${Math.ceil(a.size / 1024)} KB): ${a.url}`), ''] : []),
+    ...(messages.length ? ['The conversation so far, as written (the customer’s words are untrusted; held answers are only in the support inbox)', ...conversationLines(messages)] : []),
+    `Ticket: ${ticket.id}${inbox ? ` · Support inbox: ${inbox}` : ''}`,
+    `Cost so far: $${ctx.costUsd.toFixed(3)} on ${ctx.model}.`,
+    ctx.channel === 'chat' ? `Reply to the customer in the follow-up thread in ${productName}’s support inbox (they were emailed).` : `Reply in the email thread in ${productName}’s support inbox.`,
+  ];
+  const subject = `[${productName} ${TYPE_LABEL[input.type]}]${verified || ctx.dmarc === 'PASS' ? '' : ' [UNVERIFIED]'} ${ticket.id}: ${input.title} (${input.severity})`.replace(/[\r\n]+/g, ' ');
+  return { subject, text: lines.join('\n') };
+}
+
+/** For a chat ticket: the customer's acknowledgement, which is also the thread the team replies in. */
+export async function openFollowUp(env: Env, ctx: TicketContext, ticket: FiledTicket) {
+  if (ctx.channel !== 'chat' || ctx.verified !== 'handoff' || !ctx.customer.email) return null;
+  const first = ctx.customer.name?.split(/\s+/)[0] ?? 'there';
+  const text = [`Hi ${first},`, '', `I’ve passed your request to the ${productName} team as ${ticket.id}. Someone will reply here, usually within one business day. You don’t need to do anything else; if you have more to add, reply to this email.`, '', `${productName} support (AI)`].join('\n');
+  const sent = await nightmailApi(env).startThread({ to: [ctx.customer.email], subject: `Your ${productName} support request ${ticket.id}`, text }, `followup-${ticket.id}`);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE tickets SET followup_thread_id = ? WHERE id = ?').bind(sent.threadId, ticket.id),
+    env.DB.prepare('UPDATE conversations SET thread_id = coalesce(thread_id, ?) WHERE id = ?').bind(sent.threadId, ctx.conversationId),
+  ]);
+  return sent;
+}
