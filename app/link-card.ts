@@ -1,5 +1,5 @@
 // The link-preview cards (og:image) of the site's public pages, drawn in the build: two lines and a caption in the
-// homepage television's type (OpenTUI Mono Bold, read from public/fonts) and colours (features/home/tv/tv.css) on its
+// homepage television's type (ClawTUI Mono Bold, read from public/fonts) and colours (features/home/tv/tv.css) on its
 // flat dark, the wordmark under them. The first line is in Nightmail's blue, the second in the ink, the caption and the
 // wordmark in the soft grey; the template sets them in capitals and the alt text keeps the words as given. Each page
 // family makes its words from the page's own data (features/pricing/pages.ts, verdictCard), so a card can't show a figure
@@ -17,7 +17,7 @@ import { WORDMARK } from './src/lib/marks.ts'
 
 const W = 1200, H = 630
 
-// ---------------------------------------------------------------- the font: OpenTUI Mono Bold, read from its WOFF2
+// ---------------------------------------------------------------- the font: ClawTUI Mono Bold, read from its WOFF2
 
 type Point = { x: number; y: number; on: boolean }
 type Font = { unitsPerEm: number; advance: number; capHeight: number; glyphs: Point[][][]; cmap: Map<number, number> }
@@ -243,7 +243,7 @@ const GRID = { left: 88, right: 88, size: 72, tracking: -0.01, baselines: [232, 
 const rgbOf = (hex: string) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number]
 
 let font: Font | undefined
-const fontOf = () => font ??= readFont(readFileSync(new URL('./public/fonts/opentui-bold.woff2', import.meta.url)))
+const fontOf = () => font ??= readFont(readFileSync(new URL('./public/fonts/clawtui-bold.woff2', import.meta.url)))
 /** How wide a line of capitals is at a size and tracking (the font is monospaced). */
 const measure = (text: string, size: number, tracking: number) => [...text].length * (fontOf().advance / fontOf().unitsPerEm + tracking) * size - tracking * size
 function setText(layer: Layer, text: string, left: number, baseline: number, size: number, tracking: number) {

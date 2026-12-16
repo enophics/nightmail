@@ -1,13 +1,13 @@
 @font-face {
-  font-family: 'OpenTUI Mono';
-  src: url('/fonts/opentui-regular.woff2') format('woff2');
+  font-family: 'ClawTUI Mono';
+  src: url('/fonts/clawtui-regular.woff2') format('woff2');
   font-style: normal;
   font-weight: 400;
   font-display: swap;
 }
 @font-face {
-  font-family: 'OpenTUI Mono';
-  src: url('/fonts/opentui-bold.woff2') format('woff2');
+  font-family: 'ClawTUI Mono';
+  src: url('/fonts/clawtui-bold.woff2') format('woff2');
   font-style: normal;
   font-weight: 700;
   font-display: swap;
@@ -47,7 +47,7 @@
   font-display: swap;
   unicode-range: U+0180-02BA, U+02BD-02C5, U+02C7-02D9, U+02DB, U+02DD-02FF, U+0306-0307, U+0309-0328, U+032C-052F, U+0E3F, U+1D00-1FFE, U+2070-209C, U+20DB-20F0, U+2150-2189, U+2423-2468, U+24B6-24EA, U+2600-26A0, U+2756-2788, U+27EF-27FA, U+2913, U+2A38, U+2B06-2B24, U+2C7C-2C7F, U+2DFF-2E18, U+A69F, U+A7FF, U+A92E, U+E000-E163, U+E1C3-E2DC, U+EE01-EEE1, U+F6C3, U+1F12F-1F16B, U+1F850-1F852;
 }
-/* Local fallbacks sized to Inter and OpenTUI Mono, so text keeps its width and lines if a web font swaps in late.
+/* Local fallbacks sized to Inter and ClawTUI Mono, so text keeps its width and lines if a web font swaps in late.
    Liberation Sans has Arial's metrics and DejaVu Sans Mono has Menlo's, so Linux (CI, and readers without Arial)
    gets the same sizes; without them Chrome used plain sans-serif there and text grew 7% when Inter arrived. */
 @font-face {
@@ -91,7 +91,7 @@
   line-gap-override: 0%;
 }
 @font-face {
-  font-family: 'OpenTUI Mono Fallback';
+  font-family: 'ClawTUI Mono Fallback';
   src: local('Menlo'), local('DejaVu Sans Mono'), local('DejaVuSansMono'), local('Courier New');
   size-adjust: 100%;
   ascent-override: 96%;
@@ -131,9 +131,9 @@
   --color-overlay: rgb(0 0 0 / 40%);
   --color-transparent: transparent;
   --font-body: 'Inter', 'Inter Fallback', sans-serif;
-  --font-mono: 'OpenTUI Mono', 'OpenTUI Mono Fallback', monospace;
+  --font-mono: 'ClawTUI Mono', 'ClawTUI Mono Fallback', monospace;
   --font-email: 'Inter', Arial, sans-serif;
-  /* Type (operator console): Inter for the interface, OpenTUI Mono for data (IDs, counts, shortcuts, timestamps,
+  /* Type (operator console): Inter for the interface, ClawTUI Mono for data (IDs, counts, shortcuts, timestamps,
      figures). Tight, one size per role:
      label 11/14 (tracked mono group labels and keycaps) · xs 12/16 (field labels, table headers, metadata, statuses)
      · sm 12/16 (dense secondary controls, mono values) · md 13/18 (body, tables, inputs, buttons, navigation)

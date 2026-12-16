@@ -18,7 +18,7 @@ body { margin: 0; }
 .fac-page .fac-cta, .fac-page .fac-consent { font-family: 'Inter Shell', 'Inter', 'Inter Fallback', sans-serif; }
 @media (prefers-color-scheme: dark) { html { background: var(--hs-floor-dark); color-scheme: dark; } }
 #home-shell { position: absolute; top: 0; left: 0; z-index: 2147483000; width: 100%; font-family: var(--font-body); font-size: 14px; line-height: 20px; font-synthesis: none; letter-spacing: -.04px; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision;
-  --font-body: 'Inter Shell', 'Inter', 'Inter Fallback', sans-serif; --font-mono: 'OpenTUI Mono', monospace; --space-16: 16px; --focus-width: 2px; --color-focus: #7698FD; }
+  --font-body: 'Inter Shell', 'Inter', 'Inter Fallback', sans-serif; --font-mono: 'ClawTUI Mono', monospace; --space-16: 16px; --focus-width: 2px; --color-focus: #7698FD; }
 html[data-shell='off'] #home-shell { display: none; }
 #home-shell h1, #home-shell p { margin: 0; }
 #home-shell a { color: inherit; }

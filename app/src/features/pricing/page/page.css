@@ -44,7 +44,7 @@
 /* The verdict: its lines in the television's type (the set's on-screen caps), the first in the screen's periwinkle,
    the size and the day under them a step above the table's labels, then the way in. */
 .pp-hero { padding-top: 56px; }
-/* As large as the longest line fits the column, at most 64 px: an OpenTUI Mono capital is .6 of the size wide. */
+/* As large as the longest line fits the column, at most 64 px: an ClawTUI Mono capital is .6 of the size wide. */
 .pp-verdict { margin: 0; font: 700 clamp(22px, calc(min(100vw - 40px, 720px) / (var(--chars, 14) * .62)), 64px) / 1.06 var(--font-mono); letter-spacing: -.01em; text-transform: uppercase; text-wrap: balance; }
 .pp-line { display: block; }
 .pp-line[data-lead] { color: var(--ours); }

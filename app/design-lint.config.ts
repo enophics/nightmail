@@ -99,9 +99,9 @@ const config = {
     },
     'font-family': {
       level: 'report',
-      title: 'Inter and OpenTUI Mono only',
-      why: 'The dashboard sets Inter for the interface and OpenTUI Mono for data, through the font tokens and their metric-matched fallbacks.',
-      use: 'var(--font-body) (Inter) or var(--font-mono) (OpenTUI Mono); inherit to follow the parent.',
+      title: 'Inter and ClawTUI Mono only',
+      why: 'The dashboard sets Inter for the interface and ClawTUI Mono for data, through the font tokens and their metric-matched fallbacks.',
+      use: 'var(--font-body) (Inter) or var(--font-mono) (ClawTUI Mono); inherit to follow the parent.',
       allow: [email],
     },
     'lucide-icons': {

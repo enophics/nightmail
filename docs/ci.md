@@ -160,7 +160,7 @@ The public price pages (`/pricing` and `/compare/*`, `app/src/features/pricing`)
 
 ### Design rules (report only)
 
-`app/scripts/design-lint` checks the dashboard against its design rules: no borders or outlines, no focus rings, one surface step, colours, spacing, radii and font sizes from tokens, Inter and OpenTUI Mono only, Lucide icons only, full-width pages and whole labels. Stylesheets go through Stylelint (`nightmail/<rule>`), components through the TypeScript AST. Each violation gives its place, the rule, why the rule exists and what to use instead. The homepage, price and legal pages are outside the console and not checked.
+`app/scripts/design-lint` checks the dashboard against its design rules: no borders or outlines, no focus rings, one surface step, colours, spacing, radii and font sizes from tokens, Inter and ClawTUI Mono only, Lucide icons only, full-width pages and whole labels. Stylesheets go through Stylelint (`nightmail/<rule>`), components through the TypeScript AST. Each violation gives its place, the rule, why the rule exists and what to use instead. The homepage, price and legal pages are outside the console and not checked.
 
 **Reports, never fails,** while every rule in `app/design-lint.config.ts` is at level `report`. A rule set to `error` fails here on any violation.
 

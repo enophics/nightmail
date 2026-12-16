@@ -3,8 +3,8 @@
   <desc id="desc">The dashboard, SDK and MCP call the Nightmail API on Workers. Workers accesses Postgres through Hyperdrive, reads and writes private attachments in R2, and sends wake-up signals to Queues. Queues invokes the Worker’s background job runner.</desc>
   <defs>
     <style>
-      @font-face { font-family: "OpenTUI Mono"; src: url("../app/public/fonts/opentui-regular.woff2") format("woff2"); font-weight: 400; }
-      .mono { font-family: "OpenTUI Mono", ui-monospace, monospace; }
+      @font-face { font-family: "ClawTUI Mono"; src: url("../app/public/fonts/clawtui-regular.woff2") format("woff2"); font-weight: 400; }
+      .mono { font-family: "ClawTUI Mono", ui-monospace, monospace; }
       .sans { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; }
       .node-title { font: 500 38px "Helvetica Neue", Helvetica, Arial, sans-serif; fill: #181818; }
       .node-copy { font: 400 28px "Helvetica Neue", Helvetica, Arial, sans-serif; fill: #5b6066; }

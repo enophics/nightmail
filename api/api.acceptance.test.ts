@@ -224,7 +224,7 @@ test('Cloudflare static files: only files the deployed build has get a cache lif
   // matches. The build therefore writes the cache rules itself, one per file it has (app/asset-headers.ts).
   const {withFileRules,FILE_CACHE,MAX_RULES}=await import('../app/asset-headers.js');
   const source=await readFile(new URL('../app/public/_headers',import.meta.url),'utf8');
-  const built=['assets/index-CxQdVBrk.js','assets/index-DTeZx0D0.css','assets/logs-Bq3k_9aZ.js','assets/inter-latin-Bv.T1~x.woff2'],fonts=['fonts/inter-latin.woff2','fonts/opentui-regular.woff2'];
+  const built=['assets/index-CxQdVBrk.js','assets/index-DTeZx0D0.css','assets/logs-Bq3k_9aZ.js','assets/inter-latin-Bv.T1~x.woff2'],fonts=['fonts/inter-latin.woff2','fonts/clawtui-regular.woff2'];
   // Cloudflare's reading of the file: a path, then its headers. * is any run, :name one segment, and every matching rule applies.
   const sent=(headers:string,path:string)=>{
     const out=new Map<string,string>();let applies=false;

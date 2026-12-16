@@ -24,7 +24,7 @@ const DocView = lazy(() => pageView().then(m => ({ default: m.DocView })))
 // Prose here uses proportional figures, and the local fallback faces are sized for the tabular ones (tokens.css): text
 // painted before the web fonts arrive rewraps when they do. So the pages wait for them, as long as 3 seconds.
 export const fontsReady = Promise.race([
-  Promise.all(['400 16px Inter', '700 16px "OpenTUI Mono"', '400 16px "OpenTUI Mono"'].map(font => document.fonts.load(font, 'a1'))),
+  Promise.all(['400 16px Inter', '700 16px "ClawTUI Mono"', '400 16px "ClawTUI Mono"'].map(font => document.fonts.load(font, 'a1'))),
   new Promise(resolve => setTimeout(resolve, 3000)),
 ]).catch(() => {})
 

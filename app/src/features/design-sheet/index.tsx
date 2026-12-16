@@ -294,7 +294,7 @@ export function DesignSheetPage() {
   return <div className="ds-page">
     <main className="ds-sheet">
       <header className="ds-header">
-        <div className="ds-header__brand"><NightmailWordmark title="Nightmail" /><h1>Design system · Phase 2</h1><p className="ds-caption">Inter (UI) + OpenTUI Mono (data / IDs / code)</p></div>
+        <div className="ds-header__brand"><NightmailWordmark title="Nightmail" /><h1>Design system · Phase 2</h1><p className="ds-caption">Inter (UI) + ClawTUI Mono (data / IDs / code)</p></div>
         <div className="ds-header__theme"><span className="ds-theme-name">{theme === 'dark' ? 'Dark' : 'Light'}</span><ThemeToggle /></div>
       </header>
 

@@ -1,4 +1,4 @@
-/* Legal pages: the public pages' bar (components/PublicHeader.tsx), OpenTUI Mono headings over Inter body text at reading
+/* Legal pages: the public pages' bar (components/PublicHeader.tsx), ClawTUI Mono headings over Inter body text at reading
    size, a rail beside the text on wide screens (the documents, then the open one's contents), the documents as a row of
    pills over a collapsible contents list on phones, and plain black-on-white print. Measures are in em, not ch: a ch is
    the current font's 0, which differs between the local fallback and Inter (see docs.css). 40em is about 64 Inter ch. */

@@ -133,7 +133,7 @@ export function cssPlugins(ctx: Context) {
       if (decl.prop !== 'font-family') return
       const v = plain(decl.value)
       if (/^(inherit|initial|unset)$/.test(v) || /^var\(--font-(body|mono|email)\)$/.test(v)) return
-      emit(shown(decl), /OpenTUI|mono/i.test(v) ? 'var(--font-mono)' : /Inter/.test(v) ? 'var(--font-body)' : rules['font-family'].use)
+      emit(shown(decl), /ClawTUI|mono/i.test(v) ? 'var(--font-mono)' : /Inter/.test(v) ? 'var(--font-body)' : rules['font-family'].use)
     }),
     plugin('lucide-icons', (decl, _selector, emit) => {
       if (/url\(\s*["']?data:image\/svg\+xml/i.test(decl.value)) emit(`${decl.prop}: url("data:image/svg+xml,…")`, 'Render the glyph as an element: <Icon icon={ChevronDown} size="sm" /> from lucide-react (components/ui/icon.tsx), not an SVG drawn in CSS.')

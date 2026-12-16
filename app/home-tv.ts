@@ -40,12 +40,12 @@ const TV = at('tv/tv.tsx')
 const css = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ').replace(/\s*([{};])\s*/g, '$1').replace(/,\s+/g, ',').trim()
 type Still = { light: number; tint: string; reflect: { shade: string; tint: string } }
 /** The first fonts: the app's own, cut down to Basic Latin (public/fonts/*-basic.woff2, the same list as price-pages.ts's
- *  BASIC: features/pricing/fonts/README.md). The terms are set in Inter, the label in OpenTUI Mono's bold. Defined after
+ *  BASIC: features/pricing/fonts/README.md). The terms are set in Inter, the label in ClawTUI Mono's bold. Defined after
  *  the app's faces, they go on serving these characters once its stylesheet is in, so the page's own words don't change
  *  font as it takes over. */
 const BASIC = 'U+0020-007E,U+00A0,U+00A9,U+00AB,U+00AE,U+00B7,U+00BB,U+00D7,U+2010-2027,U+2030,U+2039-203A,U+20AC,U+2122,U+2190-2193,U+2212,U+2713,U+FEFF,U+FFFD'
-const FIRST_FONTS = [{ family: 'Inter', file: 'inter-basic.woff2', weight: '100 900' }, { family: 'OpenTUI Mono', file: 'opentui-bold-basic.woff2', weight: '700' }]
-const WHOLE_FACES = /@font-face\{font-family:(?:Inter|OpenTUI Mono|"Inter"|"OpenTUI Mono");[^}]*\}/g
+const FIRST_FONTS = [{ family: 'Inter', file: 'inter-basic.woff2', weight: '100 900' }, { family: 'ClawTUI Mono', file: 'clawtui-bold-basic.woff2', weight: '700' }]
+const WHOLE_FACES = /@font-face\{font-family:(?:Inter|ClawTUI Mono|"Inter"|"ClawTUI Mono");[^}]*\}/g
 /** What a script may set before the app is up, which the page's CSS may select: public/theme.js on <html> before the first
  *  paint, and shell/boot.js on a Get started pressed while the app loads (data-busy), so the label is drawn busy by
  *  tv.css's own rules, as the app draws it. */
